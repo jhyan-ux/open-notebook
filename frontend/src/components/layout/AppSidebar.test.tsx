@@ -39,6 +39,7 @@ describe('AppSidebar', () => {
     expect(screen.getByText('navigation.sources')).toBeDefined()
     expect(screen.getByText('navigation.notebooks')).toBeDefined()
     expect(screen.getByRole('link', { name: 'Voice' })).toHaveAttribute('href', '/voice')
+    expect(screen.getByRole('link', { name: 'Sync' })).toHaveAttribute('href', '/sync')
   })
 
   it('uses consistent spacing for expanded footer actions', () => {

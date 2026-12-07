@@ -1,0 +1,191 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { AxiosError, AxiosHeaders } from 'axios'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { SyncState } from '@/lib/types/brain-sync'
+import { SyncHome } from './SyncHome'
+import { SyncStatusBadge } from './SyncStatusBadge'
+
+const harness = vi.hoisted(() => ({
+  openModal: vi.fn(),
+  run: vi.fn(),
+  state: {
+    data: undefined as SyncState | undefined,
+    isLoading: false,
+    isError: false,
+    error: null as unknown,
+  },
+  mutation: {
+    isPending: false,
+    error: null as unknown,
+  },
+}))
+
+vi.mock('@/lib/hooks/use-modal-manager', () => ({
+  useModalManager: () => ({
+    openModal: harness.openModal,
+    closeModal: vi.fn(),
+    modalType: null,
+    modalId: null,
+    isOpen: false,
+  }),
+}))
+
+vi.mock('@/lib/hooks/use-brain-sync', () => ({
+  useSyncState: () => harness.state,
+  useRunSync: () => ({
+    mutate: harness.run,
+    isPending: harness.mutation.isPending,
+    error: harness.mutation.error,
+  }),
+}))
+
+const stateData: SyncState = {
+  dry_run: false,
+  enabled: true,
+  running: false,
+  import_done: true,
+  viewpoints_enabled: false,
+  breaker: { open: false },
+  counts: { post: { ok: 1, invalid: 1 }, memory: {} },
+  last_run: {
+    reason: 'poll',
+    started_at: '2026-12-07T12:05:08Z',
+    finished_at: '2026-12-07T12:05:10Z',
+    dry_run: false,
+    result: 'ok',
+    failed: false,
+    skipped: '',
+    errors: [],
+    counts: {
+      planned: 0,
+      written: 1,
+      unchanged: 4,
+      invalid: 1,
+      deferred: 0,
+      withdrawn: 0,
+      unlinked: 0,
+      imported: 0,
+      memories_written: 0,
+    },
+  },
+  notes: [
+    {
+      note_id: 'note:aaaok111111111111',
+      title: '把笔记写到网站上',
+      status: 'ok',
+      reason: '',
+      site_post_id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+      last_synced_at: '2026-12-07T12:05:10Z',
+    },
+    {
+      note_id: 'note:mmmhidden11111111',
+      title: '不公开的备忘',
+      status: 'hidden',
+      reason: '笔记没有（或无法识别）publish 字段，同步不会动站点',
+      site_post_id: null,
+      last_synced_at: null,
+    },
+    {
+      note_id: 'note:zzzinvalid111111',
+      title: '没有日期的草稿',
+      status: 'invalid',
+      reason: 'date 必须是 YYYY-MM-DD',
+      site_post_id: null,
+      last_synced_at: null,
+    },
+  ],
+  conflicts: [],
+  mappings: [],
+}
+
+function httpError(status: number, code: string) {
+  const error = new AxiosError('sync')
+  error.response = {
+    data: { code, detail: 'x', error: 'x' },
+    status,
+    statusText: 'error',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+  }
+  return error
+}
+
+describe('SyncHome', () => {
+  beforeEach(() => {
+    harness.openModal.mockReset()
+    harness.run.mockReset()
+    harness.state.data = stateData
+    harness.state.isLoading = false
+    harness.state.isError = false
+    harness.state.error = null
+    harness.mutation.isPending = false
+    harness.mutation.error = null
+  })
+
+  it('shows the last run and lists the invalid note first', () => {
+    render(<SyncHome />)
+
+    expect(screen.getByRole('heading', { name: 'Sync' })).toBeInTheDocument()
+    expect(screen.getAllByText(/20:05/).length).toBeGreaterThan(0)
+    expect(screen.getByTestId('sync-result')).toHaveTextContent('Succeeded')
+    expect(screen.getByTestId('sync-count-written')).toHaveTextContent('1')
+    expect(screen.getByTestId('sync-count-invalid')).toHaveTextContent('1')
+    expect(screen.getByText(/Sources are not synced/)).toBeInTheDocument()
+
+    const rows = screen.getAllByTestId('sync-note')
+    expect(rows[0]).toHaveAttribute('data-status', 'invalid')
+    expect(rows[0].className).toContain('bg-warn-tint')
+    expect(within(rows[0]).getByText('date 必须是 YYYY-MM-DD')).toBeInTheDocument()
+    expect(within(rows[0]).queryByRole('link')).toBeNull()
+
+    const site = screen.getByRole('link', { name: 'View on site' })
+    expect(site).toHaveAttribute(
+      'href',
+      'https://yanjunhao.com/article/a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+    )
+    const hidden = rows.find((row) => row.getAttribute('data-status') === 'hidden')
+    expect(hidden).toBeTruthy()
+    expect(within(hidden as HTMLElement).queryByRole('link')).toBeNull()
+  })
+
+  it('opens the note when its title is clicked', () => {
+    render(<SyncHome />)
+    fireEvent.click(screen.getByRole('button', { name: '没有日期的草稿' }))
+    expect(harness.openModal).toHaveBeenCalledWith('note', 'note:zzzinvalid111111')
+  })
+
+  it('disables the button and says a sync is in progress', () => {
+    harness.state.data = { ...stateData, running: true }
+    render(<SyncHome />)
+    const button = screen.getByRole('button', { name: 'Syncing' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(harness.run).not.toHaveBeenCalled()
+  })
+
+  it('explains a 409 instead of starting another round', () => {
+    harness.mutation.error = httpError(409, 'running')
+    render(<SyncHome />)
+    expect(screen.getByText('A sync is already running. Refresh in a moment.')).toBeInTheDocument()
+  })
+
+  it('says the service is not configured', () => {
+    harness.state.data = undefined
+    harness.state.isError = true
+    harness.state.error = httpError(503, 'sync_not_configured')
+    render(<SyncHome />)
+    expect(screen.getByText('Sync service is not configured')).toBeInTheDocument()
+    expect(screen.queryByTestId('sync-run')).toBeNull()
+    expect(screen.getByText(/Sources are not synced/)).toBeInTheDocument()
+  })
+})
+
+describe('SyncStatusBadge', () => {
+  it('keeps a conflict style even though the service sends no conflicts', () => {
+    render(<SyncStatusBadge status="conflict" label="Conflict" />)
+    const badge = screen.getByText('Conflict')
+    expect(badge).toHaveAttribute('data-status', 'conflict')
+    expect(badge.className).toContain('text-mauve')
+  })
+})
