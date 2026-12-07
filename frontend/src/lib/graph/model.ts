@@ -1,0 +1,356 @@
+import {
+  forceCenter,
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  type SimulationLinkDatum,
+  type SimulationNodeDatum,
+} from 'd3-force'
+
+import type {
+  EdgeStatus,
+  GraphEdge,
+  GraphFilters,
+  GraphNode,
+  GraphPayload,
+  NodeKind,
+} from '@/lib/types/brain-graph'
+import { EDGE_STATUSES } from '@/lib/types/brain-graph'
+
+export const NOTEBOOK_COLOR_VARS = [
+  '--chart-1',
+  '--chart-2',
+  '--chart-3',
+  '--chart-4',
+  '--chart-5',
+  '--plum',
+  '--mauve',
+  '--sage',
+] as const
+
+const NODE_ID = /^(note|source):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+
+interface LayoutNode extends SimulationNodeDatum {
+  id: string
+  degree: number
+}
+
+interface LayoutLink extends SimulationLinkDatum<LayoutNode> {
+  source: string | LayoutNode
+  target: string | LayoutNode
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function statusOf(value: unknown): EdgeStatus {
+  if (typeof value === 'string' && (EDGE_STATUSES as readonly string[]).includes(value)) {
+    return value as EdgeStatus
+  }
+  return 'suggested'
+}
+
+function kindOfNode(value: unknown): NodeKind {
+  return value === 'source' ? 'source' : 'note'
+}
+
+function finiteNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+export function parseGraph(data: unknown): GraphPayload {
+  const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : {}
+  const nodes: GraphNode[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(record.nodes)) {
+    for (const item of record.nodes) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      const id = text(row.id)
+      if (!NODE_ID.test(id) || seen.has(id)) continue
+      seen.add(id)
+      nodes.push({
+        id,
+        kind: kindOfNode(row.kind),
+        title: text(row.title),
+        notebook: text(row.notebook),
+        degree: Math.max(0, finiteNumber(row.degree, 0)),
+        updated: text(row.updated),
+      })
+    }
+  }
+  const ids = new Set(nodes.map((node) => node.id))
+  const edges: GraphEdge[] = []
+  if (Array.isArray(record.edges)) {
+    for (const item of record.edges) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      const source = text(row.source)
+      const target = text(row.target)
+      if (!ids.has(source) || !ids.has(target) || source === target) continue
+      const score = finiteNumber(row.score, 0)
+      edges.push({
+        source,
+        target,
+        kind: text(row.kind) || 'related',
+        score: Math.min(1, Math.max(0, score)),
+        reason: text(row.reason),
+        status: statusOf(row.status),
+      })
+    }
+  }
+  return {
+    nodes,
+    edges,
+    generated_at: text(record.generated_at),
+    stale: record.stale === true,
+  }
+}
+
+export function edgeKey(edge: Pick<GraphEdge, 'source' | 'target' | 'kind'>): string {
+  return `${edge.kind}|${edge.source}|${edge.target}`
+}
+
+/** Visible nodes and edges. Rejected links are left out. An empty notebook
+ * selection means every notebook. Kind selection is explicit. */
+export function filterGraph(
+  graph: GraphPayload,
+  filters: GraphFilters,
+): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const minScore = Number.isFinite(filters.minScore) ? filters.minScore : 0
+  const notebooks = new Set(filters.notebooks)
+  const kinds = new Set(filters.kinds)
+  const nodes = graph.nodes.filter(
+    (node) => notebooks.size === 0 || notebooks.has(node.notebook),
+  )
+  const visible = new Set(nodes.map((node) => node.id))
+  const edges = graph.edges.filter((edge) => {
+    if (edge.status === 'rejected') return false
+    if (edge.score < minScore) return false
+    if (!kinds.has(edge.kind)) return false
+    if (filters.pendingOnly && edge.status !== 'suggested') return false
+    return visible.has(edge.source) && visible.has(edge.target)
+  })
+  return { nodes, edges }
+}
+
+export function applyEdgeStatus(
+  graph: GraphPayload,
+  source: string,
+  target: string,
+  kind: string,
+  status: EdgeStatus,
+): GraphPayload {
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => ({ ...node })),
+    edges: graph.edges.map((edge) =>
+      edge.source === source && edge.target === target && edge.kind === kind
+        ? { ...edge, status }
+        : edge,
+    ),
+  }
+}
+
+export function nodeRadius(degree: number): number {
+  const value = Number.isFinite(degree) && degree > 0 ? degree : 0
+  return Math.min(28, 7 + Math.sqrt(value) * 3.5)
+}
+
+export function edgeWidth(score: number): number {
+  const value = Number.isFinite(score) ? Math.min(1, Math.max(0, score)) : 0
+  return 0.75 + value * 3.25
+}
+
+export function edgeIsDashed(status: string): boolean {
+  return status !== 'accepted'
+}
+
+export function edgeHasArrow(kind: string): boolean {
+  return kind === 'extends'
+}
+
+export function edgeColorVar(kind: string): string {
+  if (kind === 'contradicts') return '--destructive'
+  if (kind === 'extends') return '--violet'
+  return '--ink-faint'
+}
+
+export function kindRingVar(kind: string): string {
+  return kind === 'source' ? '--teal' : '--gold'
+}
+
+export function notebookColorVar(notebook: string): string {
+  let hash = 0
+  const name = notebook || 'notebook'
+  for (let index = 0; index < name.length; index += 1) {
+    hash = (hash * 31 + name.charCodeAt(index)) >>> 0
+  }
+  return NOTEBOOK_COLOR_VARS[hash % NOTEBOOK_COLOR_VARS.length]
+}
+
+export function notebookNames(nodes: GraphNode[]): string[] {
+  const names: string[] = []
+  for (const node of nodes) {
+    if (!names.includes(node.notebook)) names.push(node.notebook)
+  }
+  return names
+}
+
+export function distanceToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const length = dx * dx + dy * dy
+  if (length === 0) return Math.hypot(px - x1, py - y1)
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / length))
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+}
+
+export interface PlacedNode {
+  node: GraphNode
+  x: number
+  y: number
+}
+
+export function pickTarget(
+  placed: PlacedNode[],
+  edges: GraphEdge[],
+  x: number,
+  y: number,
+): { type: 'node'; node: GraphNode } | { type: 'edge'; edge: GraphEdge } | null {
+  let closest: { node: GraphNode; distance: number } | null = null
+  for (const item of placed) {
+    const radius = nodeRadius(item.node.degree) + 4
+    const distance = Math.hypot(x - item.x, y - item.y)
+    if (distance <= radius && (!closest || distance < closest.distance)) {
+      closest = { node: item.node, distance }
+    }
+  }
+  if (closest) return { type: 'node', node: closest.node }
+
+  const byId = new Map(placed.map((item) => [item.node.id, item]))
+  let edgeHit: { edge: GraphEdge; distance: number } | null = null
+  for (const edge of edges) {
+    const source = byId.get(edge.source)
+    const target = byId.get(edge.target)
+    if (!source || !target) continue
+    const distance = distanceToSegment(x, y, source.x, source.y, target.x, target.y)
+    const slop = Math.max(8, edgeWidth(edge.score) + 4)
+    if (distance <= slop && (!edgeHit || distance < edgeHit.distance)) {
+      edgeHit = { edge, distance }
+    }
+  }
+  return edgeHit ? { type: 'edge', edge: edgeHit.edge } : null
+}
+
+export function modalForNode(node: { id: string; kind: string }): {
+  type: 'note' | 'source'
+  id: string
+} | null {
+  if (node.kind === 'source') return { type: 'source', id: node.id }
+  if (node.kind === 'note') return { type: 'note', id: node.id }
+  return null
+}
+
+export function layoutNodes(
+  nodes: Array<Pick<GraphNode, 'id' | 'degree'>>,
+  edges: Array<Pick<GraphEdge, 'source' | 'target'>>,
+  width: number,
+  height: number,
+): Map<string, { x: number; y: number }> {
+  const placed: LayoutNode[] = nodes.map((node, index) => {
+    const angle = (index / Math.max(nodes.length, 1)) * Math.PI * 2
+    const ring = Math.min(width, height) * 0.28
+    return {
+      id: node.id,
+      degree: node.degree,
+      x: width / 2 + Math.cos(angle) * ring,
+      y: height / 2 + Math.sin(angle) * ring,
+    }
+  })
+  const byId = new Map(placed.map((node) => [node.id, node]))
+  const links: LayoutLink[] = []
+  for (const edge of edges) {
+    if (byId.has(edge.source) && byId.has(edge.target)) {
+      links.push({ source: edge.source, target: edge.target })
+    }
+  }
+  const simulation = forceSimulation(placed)
+  simulation.stop()
+  simulation
+    .force(
+      'link',
+      forceLink<LayoutNode, LayoutLink>(links)
+        .id((node) => node.id)
+        .distance(96)
+        .strength(0.35),
+    )
+    .force('charge', forceManyBody<LayoutNode>().strength(-180))
+    .force('center', forceCenter(width / 2, height / 2))
+    .force(
+      'collide',
+      forceCollide<LayoutNode>().radius((node) => nodeRadius(node.degree) + 10),
+    )
+  const ticks = Math.min(240, 80 + placed.length * 2)
+  for (let tick = 0; tick < ticks; tick += 1) simulation.tick()
+
+  const positions = new Map<string, { x: number; y: number }>()
+  for (const node of placed) {
+    positions.set(node.id, {
+      x: Number.isFinite(node.x) ? (node.x as number) : width / 2,
+      y: Number.isFinite(node.y) ? (node.y as number) : height / 2,
+    })
+  }
+  return positions
+}
+
+export interface Fit {
+  tx: number
+  ty: number
+  k: number
+}
+
+/** Maps graph point (x, y) to screen (k * x + tx, k * y + ty).
+ * Leaves room on the right so node labels are not clipped. */
+export function fitTransform(
+  points: Array<{ x: number; y: number; degree: number }>,
+  width: number,
+  height: number,
+): Fit {
+  if (points.length === 0 || width <= 0 || height <= 0) return { tx: 0, ty: 0, k: 1 }
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const point of points) {
+    const radius = nodeRadius(point.degree) + 16
+    minX = Math.min(minX, point.x - radius)
+    minY = Math.min(minY, point.y - radius)
+    maxX = Math.max(maxX, point.x + radius)
+    maxY = Math.max(maxY, point.y + radius)
+  }
+  const labelScreen = 88
+  let extra = 0
+  let scale = 1
+  for (let pass = 0; pass < 2; pass += 1) {
+    const boundsWidth = Math.max(maxX + extra - minX, 1)
+    const boundsHeight = Math.max(maxY - minY, 1)
+    scale = Math.min(
+      2.2,
+      Math.max(0.25, Math.min(width / boundsWidth, height / boundsHeight)),
+    )
+    extra = labelScreen / scale
+  }
+  const cx = (minX + maxX + extra) / 2
+  const cy = (minY + maxY) / 2
+  return { tx: width / 2 - cx * scale, ty: height / 2 - cy * scale, k: scale }
+}

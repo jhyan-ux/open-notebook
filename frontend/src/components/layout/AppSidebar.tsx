@@ -41,10 +41,11 @@ import {
   Plus,
   Wrench,
   Command,
+  Network,
   RefreshCw,
 } from 'lucide-react'
 
-const getNavigation = (t: TFunction, voiceName: string, syncName: string) => [
+const getNavigation = (t: TFunction, voiceName: string, syncName: string, graphName: string) => [
   {
     title: t('navigation.collect'),
     items: [
@@ -58,6 +59,7 @@ const getNavigation = (t: TFunction, voiceName: string, syncName: string) => [
       { name: t('navigation.notebooks'), href: '/notebooks', icon: Book, iconClass: 'text-teal' },
       { name: t('navigation.askAndSearch'), href: '/search', icon: Search, iconClass: undefined },
       { name: syncName, href: '/sync', icon: RefreshCw, iconClass: 'text-plum' },
+      { name: graphName, href: '/graph', icon: Network, iconClass: 'text-violet-hue' },
     ],
   },
   {
@@ -96,6 +98,7 @@ export function AppSidebar() {
     t,
     forkText(language, 'nav'),
     forkText(language, 'syncNav'),
+    forkText(language, 'graphNav'),
   )
   const pathname = usePathname()
   const { logout } = useAuth()
