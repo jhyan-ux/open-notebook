@@ -1,6 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { brainVoiceApi, voiceAvailability, voiceErrorMessage } from '@/lib/api/brain-voice'
+import {
+  brainVoiceApi,
+  voiceAvailability,
+  voiceDeleteMessage,
+  voiceErrorMessage,
+} from '@/lib/api/brain-voice'
 import { forkText } from '@/lib/fork-strings'
 import { useToast } from '@/lib/hooks/use-toast'
 import { useTranslation } from '@/lib/hooks/use-translation'
@@ -91,6 +96,29 @@ export function useRetryVoiceItem() {
         description: voiceErrorMessage(error) || undefined,
         variant: 'destructive',
       })
+    },
+  })
+}
+
+export function useDeleteVoiceItems() {
+  const queryClient = useQueryClient()
+  const { toast } = useToast()
+  const { language } = useTranslation()
+
+  return useMutation({
+    mutationFn: (ids: string[]) => brainVoiceApi.deleteItems(ids),
+    onSuccess: (result) => {
+      toast(voiceDeleteMessage(language, result))
+    },
+    onError: (error: unknown) => {
+      toast({
+        title: forkText(language, 'deleteFailed'),
+        description: voiceErrorMessage(error) || undefined,
+        variant: 'destructive',
+      })
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: BRAIN_VOICE_KEYS.all })
     },
   })
 }

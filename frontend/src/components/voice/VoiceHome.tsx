@@ -1,17 +1,20 @@
 'use client'
 
 import { useState } from 'react'
-import { AlertTriangle, Loader2, RefreshCcw } from 'lucide-react'
+import { AlertTriangle, Loader2, RefreshCcw, Trash2 } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { VoiceDetailDialog } from '@/components/voice/VoiceDetailDialog'
 import { VoiceStatusBadge } from '@/components/voice/VoiceStatusBadge'
 import { formatDuration, formatShanghai } from '@/components/voice/format'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import { voiceAvailability, voiceErrorMessage } from '@/lib/api/brain-voice'
 import { forkText, type ForkStringKey } from '@/lib/fork-strings'
 import {
+  useDeleteVoiceItems,
   useRetryAllFailedVoice,
   useRetryVoiceItem,
   useVoiceItems,
@@ -55,19 +58,63 @@ function previewText(item: VoiceItem, text: (key: ForkStringKey) => string): str
   return item.transcriptPreview
 }
 
+function itemLabel(item: VoiceItem): string {
+  return item.originalName?.trim() || item.id
+}
+
 export function VoiceHome() {
   const { language } = useTranslation()
   const text = (key: ForkStringKey, vars?: Record<string, string | number>) =>
     forkText(language, key, vars)
   const [status, setStatus] = useState<VoiceStatus | ''>('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [confirmIds, setConfirmIds] = useState<string[] | null>(null)
   const stats = useVoiceStats()
   const list = useVoiceItems(status)
   const retry = useRetryVoiceItem()
   const retryAll = useRetryAllFailedVoice()
+  const remove = useDeleteVoiceItems()
 
   const unavailable = voiceAvailability(stats.error) ?? voiceAvailability(list.error)
   const items = list.data?.pages.flatMap((page) => page.items) ?? []
+  const selectable = items.filter((item) => item.status !== 'processing')
+  const selectedIds = selectable.filter((item) => selected.has(item.id)).map((item) => item.id)
+  const allSelected = selectable.length > 0 && selectedIds.length === selectable.length
+  const someSelected = selectedIds.length > 0 && !allSelected
+
+  function chooseFilter(value: VoiceStatus | '') {
+    setStatus(value)
+    setSelected(new Set())
+  }
+
+  function setItemSelected(id: string, on: boolean) {
+    setSelected((current) => {
+      const next = new Set(current)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  function setPageSelected(on: boolean) {
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const item of selectable) {
+        if (on) next.add(item.id)
+        else next.delete(item.id)
+      }
+      return next
+    })
+  }
+
+  function forgetDeleted(ids: string[]) {
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const id of ids) next.delete(id)
+      return next
+    })
+  }
 
   return (
     <div className="px-6 py-6 space-y-6">
@@ -135,7 +182,7 @@ export function VoiceHome() {
                     size="sm"
                     variant={active ? 'default' : 'outline'}
                     aria-pressed={active}
-                    onClick={() => setStatus(filter.value)}
+                    onClick={() => chooseFilter(filter.value)}
                   >
                     {text(filter.label)}
                   </Button>
@@ -184,12 +231,60 @@ export function VoiceHome() {
             <p className="text-sm text-muted-foreground">{text('empty')}</p>
           ) : (
             <div className="space-y-3">
+              {selectedIds.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-card px-4 py-2">
+                  <span className="text-sm font-medium">
+                    {text('selectedCount', { count: selectedIds.length })}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => setConfirmIds(selectedIds)}
+                    disabled={remove.isPending}
+                  >
+                    {remove.isPending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
+                    {text('delete')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSelected(new Set())}
+                    disabled={remove.isPending}
+                  >
+                    {text('clearSelection')}
+                  </Button>
+                </div>
+              ) : null}
+              <div className="flex items-center gap-3 rounded-lg border bg-card px-4 py-2">
+                <Checkbox
+                  checked={allSelected ? true : someSelected ? 'indeterminate' : false}
+                  disabled={selectable.length === 0}
+                  onCheckedChange={(value) => setPageSelected(value === true)}
+                  aria-label={text('selectPage')}
+                />
+                <span className="text-sm text-muted-foreground">{text('selectPage')}</span>
+              </div>
               {items.map((item) => {
                 const duration = formatDuration(item.durationSec, language)
                 const retrying = retry.isPending && retry.variables === item.id
+                const processing = item.status === 'processing'
                 return (
                   <article key={item.id} className="rounded-lg border bg-card p-4">
                     <div className="flex items-start justify-between gap-3">
+                      <Checkbox
+                        className="mt-1"
+                        checked={!processing && selected.has(item.id)}
+                        disabled={processing}
+                        onCheckedChange={(value) => setItemSelected(item.id, value === true)}
+                        aria-label={text('selectItem', { name: itemLabel(item) })}
+                        title={processing ? text('deleteWhileProcessing') : undefined}
+                      />
                       <button
                         type="button"
                         className="min-w-0 flex-1 space-y-1 text-left"
@@ -263,9 +358,38 @@ export function VoiceHome() {
         </>
       ) : null}
 
-      <VoiceDetailDialog itemId={selectedId} onOpenChange={(next) => {
-        if (!next) setSelectedId(null)
-      }} />
+      <VoiceDetailDialog
+        itemId={selectedId}
+        onOpenChange={(next) => {
+          if (!next) setSelectedId(null)
+        }}
+        onDeleted={(id) => {
+          forgetDeleted([id])
+          setSelectedId(null)
+        }}
+      />
+      <ConfirmDialog
+        open={confirmIds !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmIds(null)
+        }}
+        title={text('deleteConfirmTitle')}
+        description={text('deleteConfirmBody')}
+        confirmText={text('delete')}
+        confirmVariant="destructive"
+        isLoading={remove.isPending}
+        onConfirm={() => {
+          if (!confirmIds || confirmIds.length === 0) return
+          const ids = confirmIds
+          remove.mutate(ids, {
+            onSuccess: (result) => {
+              forgetDeleted(ids)
+              if (selectedId && result.deleted.includes(selectedId)) setSelectedId(null)
+              setConfirmIds(null)
+            },
+          })
+        }}
+      />
     </div>
   )
 }

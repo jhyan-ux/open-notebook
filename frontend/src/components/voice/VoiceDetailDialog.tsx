@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useMemo } from 'react'
-import { BookOpen, Loader2, RefreshCcw } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { BookOpen, Loader2, RefreshCcw, Trash2 } from 'lucide-react'
 
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { VoiceStatusBadge } from '@/components/voice/VoiceStatusBadge'
 import { formatBytes, formatDuration, formatShanghai } from '@/components/voice/format'
 import { Button } from '@/components/ui/button'
@@ -16,7 +17,12 @@ import {
 import { forkText, type ForkStringKey } from '@/lib/fork-strings'
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { useTranslation } from '@/lib/hooks/use-translation'
-import { useRetryVoiceItem, useVoiceAudio, useVoiceItem } from '@/lib/hooks/use-brain-voice'
+import {
+  useDeleteVoiceItems,
+  useRetryVoiceItem,
+  useVoiceAudio,
+  useVoiceItem,
+} from '@/lib/hooks/use-brain-voice'
 import type { VoicePushState } from '@/lib/types/brain-voice'
 
 const PUSH_LABEL: Record<VoicePushState, ForkStringKey> = {
@@ -30,9 +36,11 @@ const PUSH_LABEL: Record<VoicePushState, ForkStringKey> = {
 export function VoiceDetailDialog({
   itemId,
   onOpenChange,
+  onDeleted,
 }: {
   itemId: string | null
   onOpenChange: (open: boolean) => void
+  onDeleted?: (id: string) => void
 }) {
   const { language } = useTranslation()
   const text = (key: ForkStringKey, vars?: Record<string, string | number>) =>
@@ -42,6 +50,8 @@ export function VoiceDetailDialog({
   const item = detail.data
   const audio = useVoiceAudio(itemId, open && Boolean(item?.hasAudio))
   const retry = useRetryVoiceItem()
+  const remove = useDeleteVoiceItems()
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const { openModal } = useModalManager()
   const audioSrc = useMemo(() => {
     if (!open || !audio.data) return undefined
@@ -55,6 +65,10 @@ export function VoiceDetailDialog({
     }
   }, [audioSrc])
 
+  useEffect(() => {
+    setConfirmDelete(false)
+  }, [itemId])
+
   const statusLabel: Record<string, string> = {
     pending: text('statusPending'),
     processing: text('statusProcessing'),
@@ -64,7 +78,10 @@ export function VoiceDetailDialog({
   const duration = item ? formatDuration(item.durationSec, language) : null
   const size = item ? formatBytes(item.bytes) : null
 
+  const processing = item?.status === 'processing'
+
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[min(90vw,720px)] max-h-[85vh] overflow-hidden">
         <DialogHeader>
@@ -161,6 +178,20 @@ export function VoiceDetailDialog({
             </div>
 
             <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => setConfirmDelete(true)}
+                disabled={processing || remove.isPending}
+                title={processing ? text('deleteWhileProcessing') : undefined}
+              >
+                {remove.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Trash2 className="h-4 w-4" />
+                )}
+                {text('delete')}
+              </Button>
               {item.status === 'failed' ? (
                 <Button
                   type="button"
@@ -193,5 +224,28 @@ export function VoiceDetailDialog({
         )}
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={confirmDelete}
+      onOpenChange={setConfirmDelete}
+      title={text('deleteOneTitle')}
+      description={text('deleteConfirmBody')}
+      confirmText={text('delete')}
+      confirmVariant="destructive"
+      isLoading={remove.isPending}
+      onConfirm={() => {
+        if (!item) return
+        const id = item.id
+        remove.mutate([id], {
+          onSuccess: (result) => {
+            setConfirmDelete(false)
+            if (result.deleted.includes(id)) {
+              onDeleted?.(id)
+              onOpenChange(false)
+            }
+          },
+        })
+      }}
+    />
+    </>
   )
 }

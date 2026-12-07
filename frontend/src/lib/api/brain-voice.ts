@@ -1,12 +1,16 @@
 import { isAxiosError } from 'axios'
 
 import apiClient from '@/lib/api/client'
+import { forkLocale, forkText } from '@/lib/fork-strings'
 import type {
   VoiceAvailability,
+  VoiceDeleteResult,
   VoiceItem,
   VoiceListResponse,
   VoiceStats,
 } from '@/lib/types/brain-voice'
+
+const DELETE_BATCH = 200
 
 export const brainVoiceApi = {
   stats: async () => {
@@ -35,6 +39,20 @@ export const brainVoiceApi = {
   retryFailed: async () => {
     const response = await apiClient.post<{ requeued: number }>('/brain/voice/items/retry-failed')
     return response.data
+  },
+
+  deleteItems: async (ids: string[]) => {
+    const deleted: string[] = []
+    const skipped: VoiceDeleteResult['skipped'] = []
+    for (let index = 0; index < ids.length; index += DELETE_BATCH) {
+      const chunk = ids.slice(index, index + DELETE_BATCH)
+      const response = await apiClient.post<VoiceDeleteResult>('/brain/voice/items/delete', {
+        ids: chunk,
+      })
+      deleted.push(...response.data.deleted)
+      skipped.push(...response.data.skipped)
+    }
+    return { deleted, skipped }
   },
 
   // Loaded through the API client so the notebook password header is attached.
@@ -67,6 +85,32 @@ export function voiceAvailability(error: unknown): VoiceAvailability | null {
     return code
   }
   return null
+}
+
+export function voiceDeleteMessage(
+  language: string | null | undefined,
+  result: VoiceDeleteResult,
+): { title: string; description?: string } {
+  const deleted = result.deleted.length
+  const skipped = result.skipped
+  if (skipped.length === 0) {
+    return { title: forkText(language, 'deletedCount', { count: deleted }) }
+  }
+  const processing = skipped.filter((item) => item.reason === 'processing').length
+  const missing = skipped.filter((item) => item.reason === 'not_found').length
+  const other = skipped.length - processing - missing
+  const parts: string[] = []
+  if (processing > 0) parts.push(forkText(language, 'skippedProcessing', { count: processing }))
+  if (missing > 0) parts.push(forkText(language, 'skippedNotFound', { count: missing }))
+  if (other > 0) parts.push(forkText(language, 'skippedOther', { count: other }))
+  const joiner = forkLocale(language) === 'zh' ? '，' : ', '
+  return {
+    title: forkText(language, 'deletedWithSkipped', {
+      deleted,
+      skipped: skipped.length,
+    }),
+    description: parts.join(joiner),
+  }
 }
 
 export function voiceErrorMessage(error: unknown): string {

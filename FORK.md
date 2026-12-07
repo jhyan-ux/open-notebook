@@ -9,11 +9,11 @@
 - `frontend/src/app/(dashboard)/transformations/components/TransformationEditorDialog.tsx`：矮窗口里转换编辑弹窗的取消/保存按钮不再被裁掉。字段和 prompt 在弹窗里一起滚动，底栏固定。
 - `.github/workflows/build-fork.yml`（新增）：构建并推送本 fork 的 `runtime` 镜像。
 - `.github/workflows/build-and-release.yml`、`.github/workflows/build-dev.yml`：每个 job 加上 `github.repository == 'lfnovo/open-notebook'`。文件保留，fork 上不会推 Docker Hub 或上游 GHCR。
-- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页和同步页。
+- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页（含批量删除）和同步页。
 - `FORK.md`（新增）：本说明。
 - `api/main.py`：注册语音代理路由（一行 `include_router`），再注册同步代理路由（一行 `include_router`）。
 - `frontend/src/components/layout/AppSidebar.tsx`：侧边栏「收集」里增加「语音」（Mic 图标）；「处理」里增加「同步」（RefreshCw 图标）。
-- `api/routers/brain_voice.py`（新增）：把 `/api/brain/voice/*` 白名单转发到 voice-receiver 的 `/internal/*`。
+- `api/routers/brain_voice.py`（新增）：把 `/api/brain/voice/*` 白名单转发到 voice-receiver 的 `/internal/*`。`POST /api/brain/voice/items/delete` 先检查 `ids` 是 1 到 200 个字符串，再转发到 `/internal/items/delete`。
 - `frontend/src/app/(dashboard)/voice/page.tsx`（新增）、`frontend/src/components/voice/*`（新增）：语音页。
 - `frontend/src/lib/fork-strings.ts`（新增）：语音页、同步页和侧边栏文案。
 - `frontend/src/lib/api/brain-voice.ts`、`frontend/src/lib/hooks/use-brain-voice.ts`、`frontend/src/lib/types/brain-voice.ts`（新增）：请求和类型。
@@ -60,6 +60,8 @@ docker pull ghcr.io/jhyan-ux/open-notebook:v1.16.0-yan.1
 | `VOICE_ADMIN_TOKEN` | 转发给 voice-receiver 的 `Authorization: Bearer`。与 voice-receiver 容器里的同名变量用同一个值。不会返回给浏览器，也不会写进日志 |
 
 两个都没配齐时，语音页显示「还没配置」，而不是登录失败。连不上 8788 时显示「服务连不上」，同样不是 401。
+
+语音页可以勾选当前已加载的这一页录音并删除。删除请求转到 voice-receiver 的 `POST /internal/items/delete`：去掉这条录音的记录，以及 NAS 上的音频和转写文件，不删除已经在笔记本里的来源。正在转写的条目会跳过，不能勾选。一次最多 200 个 id。
 
 Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*` 和 `/api/brain/sync/*`，没有再加一条规则。
 
