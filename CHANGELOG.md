@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The transformation editor no longer hides Save on a short screen.** The dialog stays within the window. The fields and the prompt scroll together inside it, and Cancel and Save stay at the bottom.
+
 ## [1.16.0] - 2026-11-29
 
 ### Added

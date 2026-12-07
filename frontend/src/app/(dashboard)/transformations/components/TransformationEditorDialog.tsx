@@ -149,21 +149,21 @@ export function TransformationEditorDialog({ open, onOpenChange, transformation 
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-4xl w-full max-h-[90vh] overflow-hidden p-0">
+      <DialogContent className="flex max-h-[90vh] w-full flex-col overflow-hidden p-0 sm:max-w-4xl">
         <DialogTitle className="sr-only">
           {isEditing ? t('common.edit') : t('transformations.createNew')}
         </DialogTitle>
         <DialogDescription className="sr-only">
            {isEditing ? t('common.editTransformation') : t('transformations.createNew')}
         </DialogDescription>
-        <form onSubmit={handleSubmit(onSubmit)} className="flex h-full flex-col">
+        <form onSubmit={handleSubmit(onSubmit)} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {isEditing && isLoading ? (
-            <div className="flex-1 flex items-center justify-center py-10">
+            <div className="flex min-h-0 flex-1 items-center justify-center py-10">
               <span className="text-sm text-muted-foreground">{t('common.loading')}</span>
             </div>
           ) : (
-            <>
-              <div className="border-b px-6 py-4 space-y-4">
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="space-y-4 border-b px-6 py-4">
                 <div>
                   <Label htmlFor={nameId} className="text-sm font-medium">
                     {t('transformations.name')}
@@ -277,7 +277,7 @@ export function TransformationEditorDialog({ open, onOpenChange, transformation 
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto px-6 py-4">
+              <div className="px-6 py-4">
                 <Label htmlFor={promptId} className="text-sm font-medium">{t('transformations.systemPrompt')}</Label>
                 <Controller
                   control={control}
@@ -302,10 +302,10 @@ export function TransformationEditorDialog({ open, onOpenChange, transformation 
                    {t('transformations.promptHint')}
                  </p>
               </div>
-            </>
+            </div>
           )}
 
-          <div className="border-t px-6 py-4 flex justify-end gap-2">
+          <div className="flex shrink-0 justify-end gap-2 border-t px-6 py-4">
              <Button type="button" variant="outline" onClick={handleClose}>
                {t('common.cancel')}
              </Button>
