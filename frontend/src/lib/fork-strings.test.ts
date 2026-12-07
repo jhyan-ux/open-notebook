@@ -8,6 +8,9 @@ describe('forkLocale', () => {
     expect(forkLocale('zh-TW')).toBe('zh')
     expect(forkLocale('zh')).toBe('zh')
     expect(forkText('zh-CN', 'nav')).toBe('语音')
+    expect(forkText('zh-CN', 'syncNav')).toBe('同步')
+    expect(forkText('zh-CN', 'syncFootnote')).toContain('publish: true')
+    expect(forkText('zh-CN', 'syncFootnote')).toContain('source 不会同步')
   })
 
   it('falls back to English for every other language', () => {

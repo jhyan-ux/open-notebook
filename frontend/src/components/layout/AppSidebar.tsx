@@ -41,9 +41,10 @@ import {
   Plus,
   Wrench,
   Command,
+  RefreshCw,
 } from 'lucide-react'
 
-const getNavigation = (t: TFunction, voiceName: string) => [
+const getNavigation = (t: TFunction, voiceName: string, syncName: string) => [
   {
     title: t('navigation.collect'),
     items: [
@@ -56,6 +57,7 @@ const getNavigation = (t: TFunction, voiceName: string) => [
     items: [
       { name: t('navigation.notebooks'), href: '/notebooks', icon: Book, iconClass: 'text-teal' },
       { name: t('navigation.askAndSearch'), href: '/search', icon: Search, iconClass: undefined },
+      { name: syncName, href: '/sync', icon: RefreshCw, iconClass: 'text-plum' },
     ],
   },
   {
@@ -90,7 +92,11 @@ type CreateTarget = 'source' | 'notebook' | 'podcast'
 
 export function AppSidebar() {
   const { t, language } = useTranslation()
-  const navigation = getNavigation(t, forkText(language, 'nav'))
+  const navigation = getNavigation(
+    t,
+    forkText(language, 'nav'),
+    forkText(language, 'syncNav'),
+  )
   const pathname = usePathname()
   const { logout } = useAuth()
   const { isCollapsed, toggleCollapse } = useSidebarStore()

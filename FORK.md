@@ -9,15 +9,19 @@
 - `frontend/src/app/(dashboard)/transformations/components/TransformationEditorDialog.tsx`：矮窗口里转换编辑弹窗的取消/保存按钮不再被裁掉。字段和 prompt 在弹窗里一起滚动，底栏固定。
 - `.github/workflows/build-fork.yml`（新增）：构建并推送本 fork 的 `runtime` 镜像。
 - `.github/workflows/build-and-release.yml`、`.github/workflows/build-dev.yml`：每个 job 加上 `github.repository == 'lfnovo/open-notebook'`。文件保留，fork 上不会推 Docker Hub 或上游 GHCR。
-- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页。
+- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页和同步页。
 - `FORK.md`（新增）：本说明。
-- `api/main.py`：注册语音代理路由（一行 `include_router`）。
-- `frontend/src/components/layout/AppSidebar.tsx`：侧边栏「收集」里增加「语音」（Mic 图标）。
+- `api/main.py`：注册语音代理路由（一行 `include_router`），再注册同步代理路由（一行 `include_router`）。
+- `frontend/src/components/layout/AppSidebar.tsx`：侧边栏「收集」里增加「语音」（Mic 图标）；「处理」里增加「同步」（RefreshCw 图标）。
 - `api/routers/brain_voice.py`（新增）：把 `/api/brain/voice/*` 白名单转发到 voice-receiver 的 `/internal/*`。
 - `frontend/src/app/(dashboard)/voice/page.tsx`（新增）、`frontend/src/components/voice/*`（新增）：语音页。
-- `frontend/src/lib/fork-strings.ts`（新增）：语音页和侧边栏文案。
+- `frontend/src/lib/fork-strings.ts`（新增）：语音页、同步页和侧边栏文案。
 - `frontend/src/lib/api/brain-voice.ts`、`frontend/src/lib/hooks/use-brain-voice.ts`、`frontend/src/lib/types/brain-voice.ts`（新增）：请求和类型。
 - `tests/fake_voice_receiver.py`、`tests/test_brain_voice_proxy.py`（新增）：只在测试里用的假 voice-receiver，不进运行时。
+- `api/routers/brain_sync.py`（新增）：只转发 `GET /api/brain/sync/state` → `/sync/state` 和 `POST /api/brain/sync/run` → `/sync/run`。
+- `frontend/src/app/(dashboard)/sync/page.tsx`（新增）、`frontend/src/components/sync/*`（新增）：同步页。
+- `frontend/src/lib/api/brain-sync.ts`、`frontend/src/lib/hooks/use-brain-sync.ts`、`frontend/src/lib/types/brain-sync.ts`（新增）：请求和类型。
+- `tests/fake_brain_sync.py`、`tests/test_brain_sync_proxy.py`（新增）：只在测试里用的假 brain-sync，不进运行时。
 
 ## 同步上游
 
@@ -25,7 +29,7 @@
 2. `git fetch upstream --tags`
 3. 从本仓库 `main` 开同步分支，例如 `sync/v1.17.0`
 4. 合并要跟上的上游 tag：`git merge v1.17.0`
-5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice` 注册，以及 `AppSidebar.tsx` 里的「语音」入口
+5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice` 和 `brain_sync` 注册，以及 `AppSidebar.tsx` 里的「语音」和「同步」入口
 6. 跑测试。仓库根目录：`uv run ruff check .`、`uv run ruff format --check .`、`uv run python -m mypy .`、`uv run pytest tests/`。`frontend/` 里：`npm run lint`、`npm run test`、`npm run build`
 7. 向本仓库 `main` 开 PR。不要直接推 `main`
 
@@ -57,6 +61,17 @@ docker pull ghcr.io/jhyan-ux/open-notebook:v1.16.0-yan.1
 
 两个都没配齐时，语音页显示「还没配置」，而不是登录失败。连不上 8788 时显示「服务连不上」，同样不是 401。
 
-Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*`，没有再加一条规则。
+Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*` 和 `/api/brain/sync/*`，没有再加一条规则。
 
 请求 voice-receiver 时不走容器里的 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`（httpx `trust_env=False`）。`OPEN_NOTEBOOK_PASSWORD` 仍由上游的密码中间件校验，语音路由不在豁免名单里。
+
+同步页用。同样加在 `open_notebook` 容器上，不写进镜像，不进 git。
+
+| 变量 | 说明 |
+|---|---|
+| `BRAIN_GRAPH_URL` | brain-sync 内网管理地址，例如 `http://brain-sync:8790`。没设置时 `/api/brain/sync/*` 返回 503 |
+| `BRAIN_TOKEN` | 转发给 brain-sync 的 `Authorization: Bearer`。与 brain-sync 容器里的同名变量用同一个值。不会返回给浏览器，也不会写进日志 |
+
+两个都没配齐时，同步页显示「同步服务还没配置」，而不是登录失败。连不上 8790、或 5 秒内没有响应时，显示「同步服务连不上」，同样不是 401。brain-sync 返回 401 时也改成 503，避免浏览器把笔记本登出。已经有一轮在跑时，下游的 409 原样返回，页面提示稍后刷新。
+
+请求 brain-sync 时同样不走 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`，也不跟随重定向。同步路由不在密码豁免名单里。只转发上面两条；`/sync/publish`、`/sync/import` 和其他路径不会经这个代理出去。
