@@ -1,0 +1,80 @@
+import { isAxiosError } from 'axios'
+
+import apiClient from '@/lib/api/client'
+import { parseGraph } from '@/lib/graph/model'
+import type { EdgeStatus, GraphAvailability, GraphPayload } from '@/lib/types/brain-graph'
+import { EDGE_KINDS } from '@/lib/types/brain-graph'
+
+export interface GraphQuery {
+  minScore?: number
+  kinds?: string[]
+  notebooks?: string[]
+}
+
+/** Query string for GET /api/brain/graph. Unknown keys are never added. */
+export function graphQuery(
+  filters?: GraphQuery,
+): Record<string, string | string[]> | undefined {
+  if (!filters) return undefined
+  const params: Record<string, string | string[]> = {}
+  if (typeof filters.minScore === 'number' && Number.isFinite(filters.minScore) && filters.minScore > 0) {
+    const score = Math.min(1, Math.max(0, filters.minScore))
+    params.min_score = String(Number(score.toFixed(4)))
+  }
+  const kinds = (filters.kinds ?? []).filter((kind) =>
+    (EDGE_KINDS as readonly string[]).includes(kind),
+  )
+  if (kinds.length > 0 && kinds.length < EDGE_KINDS.length) {
+    params.kinds = kinds.join(',')
+  }
+  const notebooks = (filters.notebooks ?? []).map((name) => name.trim()).filter(Boolean)
+  if (notebooks.length > 0) params.notebook = notebooks
+  return Object.keys(params).length > 0 ? params : undefined
+}
+
+export function graphStatusPath(source: string, target: string): string {
+  return `/brain/graph/edges/${encodeURIComponent(source)}/${encodeURIComponent(target)}/status`
+}
+
+export const brainGraphApi = {
+  graph: async (filters?: GraphQuery): Promise<GraphPayload> => {
+    const response = await apiClient.get<unknown>('/brain/graph', { params: graphQuery(filters) })
+    return parseGraph(response.data)
+  },
+
+  setStatus: async (source: string, target: string, status: EdgeStatus) => {
+    const response = await apiClient.post(graphStatusPath(source, target), { status })
+    return response.data
+  },
+}
+
+export function graphErrorCode(error: unknown): string | undefined {
+  if (!isAxiosError(error)) return undefined
+  const code = (error.response?.data as { code?: unknown } | undefined)?.code
+  return typeof code === 'string' ? code : undefined
+}
+
+export function graphAvailability(error: unknown): GraphAvailability | null {
+  const code = graphErrorCode(error)
+  if (
+    code === 'graph_not_configured' ||
+    code === 'graph_offline' ||
+    code === 'graph_unauthorized'
+  ) {
+    return code
+  }
+  if (!isAxiosError(error)) return null
+  if (error.response?.status === 502) return 'graph_offline'
+  const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail
+  if (detail === 'brain-sync unavailable') return 'graph_offline'
+  return null
+}
+
+export function graphErrorMessage(error: unknown): string {
+  if (!isAxiosError(error)) return ''
+  const data = error.response?.data as { error?: unknown; detail?: unknown } | undefined
+  if (!data || typeof data !== 'object') return ''
+  if (typeof data.error === 'string' && data.error) return data.error
+  if (typeof data.detail === 'string' && data.detail) return data.detail
+  return ''
+}

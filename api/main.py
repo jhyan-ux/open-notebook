@@ -34,6 +34,7 @@ from api.cors import (
 from api.middleware import MaxBodySizeMiddleware, get_max_upload_size_bytes
 from api.routers import (
     auth,
+    brain_graph,
     brain_sync,
     brain_voice,
     capabilities,
@@ -487,6 +488,7 @@ app.include_router(capabilities.router, prefix="/api", tags=["capabilities"])
 app.include_router(languages.router, prefix="/api", tags=["languages"])
 app.include_router(brain_voice.router, prefix="/api", tags=["brain-voice"])
 app.include_router(brain_sync.router, prefix="/api", tags=["brain-sync"])
+app.include_router(brain_graph.router, prefix="/api", tags=["brain-graph"])
 
 
 @app.get("/")

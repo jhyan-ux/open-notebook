@@ -9,6 +9,9 @@ describe('forkLocale', () => {
     expect(forkLocale('zh')).toBe('zh')
     expect(forkText('zh-CN', 'nav')).toBe('语音')
     expect(forkText('zh-CN', 'syncNav')).toBe('同步')
+    expect(forkText('zh-CN', 'graphNav')).toBe('知识图谱')
+    expect(forkText('zh-CN', 'graphFilterPending')).toBe('仅看待确认')
+    expect(forkText('zh-CN', 'graphActionHint')).toContain('不改笔记')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('publish: true')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('source 不会同步')
   })
@@ -22,6 +25,8 @@ describe('forkLocale', () => {
     expect(forkLocale(null)).toBe('en')
     expect(forkText('ja-JP', 'nav')).toBe('Voice')
     expect(forkText('en-US', 'nav')).toBe('Voice')
+    expect(forkText('ja-JP', 'graphNav')).toBe('Knowledge graph')
+    expect(forkText('en-US', 'graphNav')).toBe('Knowledge graph')
   })
 
   it('fills placeholders', () => {
