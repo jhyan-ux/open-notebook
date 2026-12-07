@@ -32,6 +32,7 @@ env:
 
 jobs:
   extract-version:
+    if: github.repository == 'lfnovo/open-notebook'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -78,6 +79,7 @@ jobs:
   # the workflow trigger (a path-filtered required check never reports and
   # deadlocks merge, even for admins). On push to main the build always runs.
   changes:
+    if: github.repository == 'lfnovo/open-notebook'
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
@@ -107,6 +109,7 @@ jobs:
   # image-affecting path (needs.changes.outputs.image). Uses needs.* directly in
   # each step `if:` (fully supported) rather than a job-level env indirection.
   build-regular:
+    if: github.repository == 'lfnovo/open-notebook'
     needs: [extract-version, changes]
     runs-on: ubuntu-latest
     steps:
@@ -196,8 +199,8 @@ jobs:
 
   build-single:
     needs: extract-version
-    # Only build single image on push to main
-    if: needs.extract-version.outputs.is_push_to_main == 'true'
+    # Only build single image on push to main, and only in the upstream repo.
+    if: github.repository == 'lfnovo/open-notebook' && needs.extract-version.outputs.is_push_to_main == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -266,7 +269,7 @@ jobs:
   summary:
     needs: [extract-version, build-regular, build-single]
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && github.repository == 'lfnovo/open-notebook'
     steps:
       - name: Development Build Summary
         run: |

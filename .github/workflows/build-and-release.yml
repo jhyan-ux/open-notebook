@@ -21,6 +21,7 @@ env:
 
 jobs:
   extract-version:
+    if: github.repository == 'lfnovo/open-notebook'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -51,6 +52,7 @@ jobs:
           fi
 
   build-regular:
+    if: github.repository == 'lfnovo/open-notebook'
     needs: extract-version
     runs-on: ubuntu-latest
     steps:
@@ -143,6 +145,7 @@ jobs:
           mv /tmp/.buildx-cache-new /tmp/.buildx-cache
 
   build-single:
+    if: github.repository == 'lfnovo/open-notebook'
     needs: extract-version
     runs-on: ubuntu-latest
     steps:
@@ -237,7 +240,7 @@ jobs:
   summary:
     needs: [extract-version, build-regular, build-single]
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && github.repository == 'lfnovo/open-notebook'
     steps:
       - name: Build Summary
         env:
