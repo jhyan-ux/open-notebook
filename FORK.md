@@ -2,15 +2,22 @@
 
 `jhyan-ux/open-notebook` 是 [lfnovo/open-notebook](https://github.com/lfnovo/open-notebook) 的 fork。NAS 使用 Docker target `runtime` 的镜像，SurrealDB 单独一个容器。
 
-自有改动尽量放在新增文件里。不要改 `frontend/src/lib/locales/` 里的语言文件，界面文案继续用上游已有的翻译键。
+自有改动尽量放在新增文件里。不要改 `frontend/src/lib/locales/`。上游已有的界面继续用已有翻译键。本 fork 新增的界面文案放在 `frontend/src/lib/fork-strings.ts`（简体中文和英文；其他语言用英文）。
 
 ## 改了哪些文件
 
 - `frontend/src/app/(dashboard)/transformations/components/TransformationEditorDialog.tsx`：矮窗口里转换编辑弹窗的取消/保存按钮不再被裁掉。字段和 prompt 在弹窗里一起滚动，底栏固定。
 - `.github/workflows/build-fork.yml`（新增）：构建并推送本 fork 的 `runtime` 镜像。
 - `.github/workflows/build-and-release.yml`、`.github/workflows/build-dev.yml`：每个 job 加上 `github.repository == 'lfnovo/open-notebook'`。文件保留，fork 上不会推 Docker Hub 或上游 GHCR。
-- `CHANGELOG.md`：记录上面的弹窗修复。
+- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页。
 - `FORK.md`（新增）：本说明。
+- `api/main.py`：注册语音代理路由（一行 `include_router`）。
+- `frontend/src/components/layout/AppSidebar.tsx`：侧边栏「收集」里增加「语音」（Mic 图标）。
+- `api/routers/brain_voice.py`（新增）：把 `/api/brain/voice/*` 白名单转发到 voice-receiver 的 `/internal/*`。
+- `frontend/src/app/(dashboard)/voice/page.tsx`（新增）、`frontend/src/components/voice/*`（新增）：语音页。
+- `frontend/src/lib/fork-strings.ts`（新增）：语音页和侧边栏文案。
+- `frontend/src/lib/api/brain-voice.ts`、`frontend/src/lib/hooks/use-brain-voice.ts`、`frontend/src/lib/types/brain-voice.ts`（新增）：请求和类型。
+- `tests/fake_voice_receiver.py`、`tests/test_brain_voice_proxy.py`（新增）：只在测试里用的假 voice-receiver，不进运行时。
 
 ## 同步上游
 
@@ -18,7 +25,7 @@
 2. `git fetch upstream --tags`
 3. 从本仓库 `main` 开同步分支，例如 `sync/v1.17.0`
 4. 合并要跟上的上游 tag：`git merge v1.17.0`
-5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，以及两个上游发布工作流上的仓库判断
+5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice` 注册，以及 `AppSidebar.tsx` 里的「语音」入口
 6. 跑测试。仓库根目录：`uv run ruff check .`、`uv run ruff format --check .`、`uv run python -m mypy .`、`uv run pytest tests/`。`frontend/` 里：`npm run lint`、`npm run test`、`npm run build`
 7. 向本仓库 `main` 开 PR。不要直接推 `main`
 
@@ -38,3 +45,18 @@ NAS 在打好 tag 之后可以这样拉：
 ```bash
 docker pull ghcr.io/jhyan-ux/open-notebook:v1.16.0-yan.1
 ```
+
+## 环境变量
+
+语音页用。都加在 `open_notebook` 容器上，不写进镜像，不进 git。
+
+| 变量 | 说明 |
+|---|---|
+| `BRAIN_VOICE_URL` | voice-receiver 内网管理地址，例如 `http://voice-receiver:8788`。没设置时 `/api/brain/voice/*` 返回 503 |
+| `VOICE_ADMIN_TOKEN` | 转发给 voice-receiver 的 `Authorization: Bearer`。与 voice-receiver 容器里的同名变量用同一个值。不会返回给浏览器，也不会写进日志 |
+
+两个都没配齐时，语音页显示「还没配置」，而不是登录失败。连不上 8788 时显示「服务连不上」，同样不是 401。
+
+Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*`，没有再加一条规则。
+
+请求 voice-receiver 时不走容器里的 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`（httpx `trust_env=False`）。`OPEN_NOTEBOOK_PASSWORD` 仍由上游的密码中间件校验，语音路由不在豁免名单里。
