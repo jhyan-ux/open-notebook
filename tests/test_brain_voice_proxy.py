@@ -218,6 +218,120 @@ def test_retry_retry_failed_and_kick(client):
     assert kicked.json() == {"kicked": True}
 
 
+def test_delete_removes_the_record_and_keeps_the_notebook_source(client, voice):
+    before = len(voice.seen)
+    response = client.post(
+        "/api/brain/voice/items/delete",
+        json={"ids": [DONE_ID, PROCESSING_ID, "abcdef01", FAILED_NO_AUDIO_ID]},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["deleted"] == [DONE_ID, FAILED_NO_AUDIO_ID]
+    assert body["skipped"] == [
+        {"id": PROCESSING_ID, "reason": "processing"},
+        {"id": "abcdef01", "reason": "not_found"},
+    ]
+    forwarded = voice.seen[-1]
+    assert forwarded["method"] == "POST"
+    assert forwarded["path"] == "/internal/items/delete"
+    assert forwarded["authorization"] == f"Bearer {TOKEN}"
+    assert json.loads(forwarded["body"]) == {
+        "ids": [DONE_ID, PROCESSING_ID, "abcdef01", FAILED_NO_AUDIO_ID]
+    }
+    assert len(voice.seen) == before + 1
+    removed = {entry["id"]: entry for entry in voice.removed}
+    assert removed[DONE_ID] == {
+        "id": DONE_ID,
+        "audio": True,
+        "transcript": True,
+        "sourceId": "source:x1y2z3",
+    }
+    assert removed[FAILED_NO_AUDIO_ID]["audio"] is False
+    assert removed[FAILED_NO_AUDIO_ID]["sourceId"] is None
+    assert all("/source" not in entry["path"] for entry in voice.seen)
+
+    listing = client.get("/api/brain/voice/items", params={"limit": "50"})
+    ids = {item["id"] for item in listing.json()["items"]}
+    assert DONE_ID not in ids
+    assert FAILED_NO_AUDIO_ID not in ids
+    assert PROCESSING_ID in ids
+    assert client.get(f"/api/brain/voice/items/{DONE_ID}").status_code == 404
+    stats = client.get("/api/brain/voice/stats")
+    assert stats.json()["counts"]["done"] == 1
+    assert stats.json()["counts"]["processing"] == 1
+    assert stats.json()["counts"]["failed"] == 1
+
+
+def test_delete_rejects_a_bad_body_without_forwarding(client, voice):
+    before = len(voice.seen)
+    cases: list[Any] = [
+        {},
+        {"ids": []},
+        {"ids": "abc"},
+        {"ids": [1]},
+        {"ids": [None]},
+        {"ids": ["ok", 2]},
+        {"extra": True},
+        [],
+        "nope",
+    ]
+    for payload in cases:
+        response = client.post("/api/brain/voice/items/delete", json=payload)
+        assert response.status_code == 400, payload
+        assert response.json()["code"] == "invalid_body"
+        assert TOKEN not in response.text
+
+    raw = client.post(
+        "/api/brain/voice/items/delete",
+        content=b"not-json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert raw.status_code == 400
+    empty = client.post("/api/brain/voice/items/delete", content=b"")
+    assert empty.status_code == 400
+    too_many = client.post(
+        "/api/brain/voice/items/delete",
+        json={"ids": [f"{index:08x}" for index in range(201)]},
+    )
+    assert too_many.status_code == 400
+    not_a_delete = client.get("/api/brain/voice/items/delete")
+    assert not_a_delete.status_code == 404
+    assert len(voice.seen) == before
+
+
+def test_delete_accepts_two_hundred_ids(client, voice):
+    ids = [f"{index:08x}" for index in range(200)]
+    response = client.post("/api/brain/voice/items/delete", json={"ids": ids})
+    assert response.status_code == 200
+    assert response.json()["deleted"] == []
+    assert len(response.json()["skipped"]) == 200
+    assert {item["reason"] for item in response.json()["skipped"]} == {"not_found"}
+    assert voice.seen[-1]["path"] == "/internal/items/delete"
+    assert json.loads(voice.seen[-1]["body"])["ids"] == ids
+
+
+def test_delete_validation_does_not_need_the_voice_service(monkeypatch):
+    monkeypatch.delenv("BRAIN_VOICE_URL", raising=False)
+    monkeypatch.delenv("VOICE_ADMIN_TOKEN", raising=False)
+    api = TestClient(_app())
+    bad = api.post("/api/brain/voice/items/delete", json={"ids": []})
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "invalid_body"
+    offline = api.post("/api/brain/voice/items/delete", json={"ids": ["abc"]})
+    assert offline.status_code == 503
+    assert offline.json()["code"] == "voice_not_configured"
+
+
+def test_fake_delete_rejects_a_bad_body(voice):
+    response = httpx.post(
+        f"{voice.base_url}/internal/items/delete",
+        json={"ids": []},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_body"
+
+
 def test_audio_range_head_and_passthrough(client, voice):
     full = client.get(f"/api/brain/voice/items/{DONE_ID}/audio")
     assert full.status_code == 200
@@ -421,6 +535,7 @@ def test_router_is_registered_and_not_auth_exempt():
 
     paths = {getattr(route, "path", "") for route in app.routes}
     assert "/api/brain/voice/stats" in paths
+    assert "/api/brain/voice/items/delete" in paths
     assert "/api/brain/voice/items/{item_id}/audio" in paths
     audio = next(
         route

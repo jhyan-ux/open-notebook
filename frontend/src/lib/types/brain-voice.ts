@@ -45,3 +45,13 @@ export interface VoiceStats {
 }
 
 export type VoiceAvailability = 'voice_not_configured' | 'voice_offline' | 'voice_unauthorized'
+
+export interface VoiceDeleteSkip {
+  id: string
+  reason: string
+}
+
+export interface VoiceDeleteResult {
+  deleted: string[]
+  skipped: VoiceDeleteSkip[]
+}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   openModal: vi.fn(),
   retry: vi.fn(),
   retryAll: vi.fn(),
+  deleteItems: vi.fn(),
   fetchNextPage: vi.fn(),
   lastStatus: '',
   detail: null as VoiceItem | null,
@@ -53,6 +54,7 @@ vi.mock('@/lib/hooks/use-brain-voice', () => ({
   useVoiceAudio: () => ({ data: undefined, isLoading: false, isError: false }),
   useRetryVoiceItem: () => ({ mutate: harness.retry, isPending: false, variables: undefined }),
   useRetryAllFailedVoice: () => ({ mutate: harness.retryAll, isPending: false }),
+  useDeleteVoiceItems: () => ({ mutate: harness.deleteItems, isPending: false }),
 }))
 
 const done: VoiceItem = {
@@ -125,6 +127,7 @@ describe('VoiceHome', () => {
     harness.openModal.mockReset()
     harness.retry.mockReset()
     harness.retryAll.mockReset()
+    harness.deleteItems.mockReset()
     harness.fetchNextPage.mockReset()
     harness.lastStatus = ''
     harness.detail = done
@@ -195,6 +198,85 @@ describe('VoiceHome', () => {
     expect(screen.getByText('Voice service is not configured')).toBeInTheDocument()
     expect(screen.getByText(/BRAIN_VOICE_URL/)).toBeInTheDocument()
     expect(screen.queryByTestId('voice-count-done')).not.toBeInTheDocument()
+  })
+
+  it('selects the current page, skips a transcribing row, and confirms deletion', () => {
+    const processing: VoiceItem = {
+      ...failed,
+      id: 'c0ffee01',
+      status: 'processing',
+      originalName: '会议片段.m4a',
+      lastError: null,
+      attempts: 1,
+    }
+    harness.list = {
+      ...harness.list,
+      data: { pages: [{ items: [done, failed, processing], nextCursor: null }] },
+      hasNextPage: false,
+    }
+    render(<VoiceHome />)
+
+    const transcribing = screen.getByRole('checkbox', { name: 'Select 会议片段.m4a' })
+    expect(transcribing).toBeDisabled()
+    expect(transcribing).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select this page' }))
+    expect(screen.getByRole('checkbox', { name: 'Select 新录音 12.m4a' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select b19a04c2' })).toBeChecked()
+    expect(transcribing).not.toBeChecked()
+    expect(screen.getByText('2 selected')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }))
+    expect(screen.queryByText('2 selected')).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Select 新录音 12.m4a' })).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select 新录音 12.m4a' }))
+    expect(screen.getByText('1 selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^Failed$/ }))
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select 新录音 12.m4a' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    const confirm = screen.getByRole('alertdialog')
+    expect(confirm).toHaveTextContent('Delete the selected recordings?')
+    expect(confirm).toHaveTextContent(
+      'This deletes the audio and the recording record. Sources already in the notebook are kept.',
+    )
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    expect(harness.deleteItems).toHaveBeenCalledWith(['29728ef3'], expect.any(Object))
+  })
+
+  it('deletes one recording from the detail dialog', () => {
+    render(<VoiceHome />)
+
+    fireEvent.click(screen.getByRole('button', { name: /新录音 12/ }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    const confirm = screen.getByRole('alertdialog')
+    expect(confirm).toHaveTextContent('Delete this recording?')
+    expect(confirm).toHaveTextContent('Sources already in the notebook are kept.')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    expect(harness.deleteItems).toHaveBeenCalledWith(['29728ef3'], expect.any(Object))
+  })
+
+  it('does not offer deletion while a recording is transcribing', () => {
+    const processing: VoiceItem = {
+      ...failed,
+      id: 'c0ffee01',
+      status: 'processing',
+      originalName: '会议片段.m4a',
+      lastError: null,
+    }
+    harness.detail = processing
+    harness.list = {
+      ...harness.list,
+      data: { pages: [{ items: [processing], nextCursor: null }] },
+    }
+    render(<VoiceHome />)
+
+    expect(screen.getByRole('checkbox', { name: 'Select this page' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /会议片段/ }))
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' })).toBeDisabled()
   })
 
   it('warns when transcription is not configured', () => {

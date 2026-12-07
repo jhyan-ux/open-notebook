@@ -250,6 +250,9 @@ class FakeVoiceServer(ThreadingHTTPServer):
         self.items = sample_items()
         self.audio = silent_wav(47)
         self.seen: list[dict[str, Any]] = []
+        # Records removed by delete. sourceId is kept so a test can see the
+        # notebook source was not part of the removal.
+        self.removed: list[dict[str, Any]] = []
         self.lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
@@ -276,17 +279,22 @@ class _Handler(BaseHTTPRequestHandler):
             raise RuntimeError("handler is not bound to FakeVoiceServer")
         return server
 
-    def _drain(self) -> None:
+    def _read_body(self) -> bytes:
         length = self.headers.get("Content-Length")
-        if length and length.isdigit():
-            remaining = int(length)
-            while remaining:
-                chunk = self.rfile.read(remaining)
-                if not chunk:
-                    break
-                remaining -= len(chunk)
+        if not length or not length.isdigit():
+            return b""
+        remaining = int(length)
+        chunks: list[bytes] = []
+        while remaining:
+            chunk = self.rfile.read(remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
 
-    def _record(self, voice: FakeVoiceServer, parsed: Any) -> None:
+    def _record(self, voice: FakeVoiceServer, parsed: Any, body: bytes) -> None:
+        text = body.decode("utf-8", errors="replace") if body else ""
         with voice.lock:
             voice.seen.append(
                 {
@@ -295,6 +303,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "query": parse_qs(parsed.query, keep_blank_values=True),
                     "authorization": self.headers.get("Authorization"),
                     "range": self.headers.get("Range"),
+                    "body": text,
                 }
             )
 
@@ -341,8 +350,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _dispatch(self, *, write_body: bool) -> None:
         parsed = urlparse(self.path)
         voice = self._voice()
-        self._record(voice, parsed)
-        self._drain()
+        body = self._read_body()
+        self._record(voice, parsed, body)
         if not self._authorized(voice, write_body):
             return
         path = parsed.path
@@ -352,6 +361,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/internal/items/retry-failed":
             self._retry_failed(voice, write_body)
+            return
+        if path == "/internal/items/delete":
+            self._delete(voice, body, write_body)
             return
         if path == "/internal/stats":
             self._stats(voice, write_body)
@@ -542,6 +554,62 @@ class _Handler(BaseHTTPRequestHandler):
                 item["nextAttemptAt"] = None
                 requeued += 1
         self._send_json(200, {"requeued": requeued}, write_body=write_body)
+
+    def _delete(self, voice: FakeVoiceServer, body: bytes, write_body: bool) -> None:
+        if self.command != "POST":
+            self._send_json(
+                405,
+                {"error": "method not allowed", "code": "method_not_allowed"},
+                write_body=write_body,
+            )
+            return
+        try:
+            payload = json.loads(body) if body else None
+        except json.JSONDecodeError:
+            payload = None
+        ids = payload.get("ids") if isinstance(payload, dict) else None
+        if (
+            not isinstance(ids, list)
+            or not 1 <= len(ids) <= 200
+            or any(not isinstance(item, str) for item in ids)
+        ):
+            self._send_json(
+                400,
+                {
+                    "error": "ids must be an array of 1 to 200 strings",
+                    "code": "invalid_body",
+                },
+                write_body=write_body,
+            )
+            return
+        deleted: list[str] = []
+        skipped: list[dict[str, str]] = []
+        with voice.lock:
+            for item_id in ids:
+                item = self._find(voice, item_id)
+                if item is None:
+                    skipped.append({"id": item_id, "reason": "not_found"})
+                    continue
+                if item["status"] == "processing":
+                    skipped.append({"id": item_id, "reason": "processing"})
+                    continue
+                voice.items.remove(item)
+                voice.removed.append(
+                    {
+                        "id": item_id,
+                        "audio": bool(item.get("hasAudio")),
+                        "transcript": bool(
+                            item.get("noteKey") or item.get("transcript")
+                        ),
+                        "sourceId": item.get("sourceId"),
+                    }
+                )
+                deleted.append(item_id)
+        self._send_json(
+            200,
+            {"deleted": deleted, "skipped": skipped},
+            write_body=write_body,
+        )
 
     def _kick(self, write_body: bool) -> None:
         if self.command != "POST":
