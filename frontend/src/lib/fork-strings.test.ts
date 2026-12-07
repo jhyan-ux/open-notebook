@@ -24,5 +24,9 @@ describe('forkLocale', () => {
   it('fills placeholders', () => {
     expect(forkText('zh-CN', 'totalCount', { count: 3 })).toBe('共 3 条')
     expect(forkText('en-US', 'retryAllStarted', { count: 2 })).toBe('Requeued 2 failed recordings')
+    expect(forkText('zh-CN', 'selectedCount', { count: 2 })).toBe('已选 2 条')
+    expect(forkText('en-US', 'selectedCount', { count: 2 })).toBe('2 selected')
+    expect(forkText('zh-CN', 'deleteConfirmBody')).toBe('会删掉音频和记录，笔记本里的来源会保留。')
+    expect(forkText('en-US', 'deleteConfirmBody')).toContain('Sources already in the notebook are kept.')
   })
 })

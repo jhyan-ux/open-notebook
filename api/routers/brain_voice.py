@@ -4,6 +4,10 @@
 ``$BRAIN_VOICE_URL/internal/*`` with ``Authorization: Bearer $VOICE_ADMIN_TOKEN``.
 The notebook password middleware still runs in front of these routes.
 
+``POST /items/delete`` is forwarded to ``/internal/items/delete`` only after
+``ids`` is checked here: a JSON array of 1 to 200 strings. A bad body is 400
+and is not sent upstream.
+
 The admin token is never written to logs and never copied into a response.
 Upstream 401 is turned into 503 so the browser client does not treat it as a
 notebook logout. Connection failures are the same kind of 503, not a 401.
@@ -12,6 +16,7 @@ Calls bypass ``HTTP_PROXY`` / ``HTTPS_PROXY`` / ``ALL_PROXY`` (``trust_env=False
 Redirects are not followed, so the bearer token cannot be sent to another host.
 """
 
+import json
 import os
 import re
 from collections.abc import AsyncIterator
@@ -41,6 +46,8 @@ _TIMEOUT = httpx.Timeout(connect=3.0, read=120.0, write=30.0, pool=3.0)
 _NOT_CONFIGURED = "Voice service is not configured."
 _OFFLINE = "Voice service is offline."
 _REJECTED = "Voice service rejected the admin credentials."
+_INVALID_DELETE_IDS = "ids must be an array of 1 to 200 strings."
+_DELETE_LIMIT = 200
 
 
 def _credentials() -> tuple[str, str] | None:
@@ -91,7 +98,11 @@ def _scrub_text(value: str, token: str) -> str:
 def _allowed(method: str, path: str) -> bool:
     if method == "GET" and path in {"items", "stats"}:
         return True
-    if method == "POST" and path in {"items/retry-failed", "notebook/kick"}:
+    if method == "POST" and path in {
+        "items/retry-failed",
+        "items/delete",
+        "notebook/kick",
+    }:
         return True
     if method == "GET" and _ITEM_PATH.fullmatch(path):
         return True
@@ -131,12 +142,36 @@ async def _iter_bytes(
         await client.aclose()
 
 
+def _parse_delete_ids(raw: bytes) -> list[str] | None:
+    """Return the id list, or None when the body is not the delete contract."""
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    ids = payload.get("ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= _DELETE_LIMIT:
+        return None
+    parsed: list[str] = []
+    for item in ids:
+        if not isinstance(item, str):
+            return None
+        parsed.append(item)
+    return parsed
+
+
+def _invalid_delete_ids() -> JSONResponse:
+    return _error(400, "invalid_body", _INVALID_DELETE_IDS)
+
+
 async def _proxy(
     request: Request,
     method: str,
     upstream_path: str,
     *,
     params: dict[str, str] | None = None,
+    content: bytes | None = None,
     stream_body: bool = False,
 ) -> Response:
     creds = _credentials()
@@ -151,6 +186,8 @@ async def _proxy(
     incoming_range = _safe_range(request.headers.get("range"))
     if incoming_range and method in {"GET", "HEAD"}:
         headers["Range"] = incoming_range
+    if content is not None:
+        headers["Content-Type"] = "application/json"
 
     client = httpx.AsyncClient(
         timeout=_TIMEOUT,
@@ -158,7 +195,13 @@ async def _proxy(
         trust_env=False,
     )
     try:
-        upstream = client.build_request(method, url, headers=headers, params=params)
+        upstream = client.build_request(
+            method,
+            url,
+            headers=headers,
+            params=params,
+            content=content,
+        )
         response = await client.send(upstream, stream=True)
     except httpx.RequestError as exc:
         await client.aclose()
@@ -236,6 +279,15 @@ async def voice_items(
 @router.post("/items/retry-failed")
 async def voice_retry_failed(request: Request) -> Response:
     return await _proxy(request, "POST", "items/retry-failed")
+
+
+@router.post("/items/delete")
+async def voice_delete_items(request: Request) -> Response:
+    ids = _parse_delete_ids(await request.body())
+    if ids is None:
+        return _invalid_delete_ids()
+    encoded = json.dumps({"ids": ids}, separators=(",", ":")).encode()
+    return await _proxy(request, "POST", "items/delete", content=encoded)
 
 
 @router.post("/notebook/kick")
