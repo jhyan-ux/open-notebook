@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Voice page for phone recordings.** The sidebar has a Voice item. It shows how many recordings are queued, transcribing, done, or failed, and when a transcription last succeeded. The list filters by status and pages with the service's cursor. Opening a recording shows the full transcript and an audio player. Failed recordings can be retried one at a time, or all at once. A recording that already landed in the notebook opens that source in place. The API proxies the internal voice-receiver admin port and does not give its token to the browser. If the service is not configured or cannot be reached, the page says so instead of treating it as a login failure.
+
 ### Fixed
 - **The transformation editor no longer hides Save on a short screen.** The dialog stays within the window. The fields and the prompt scroll together inside it, and Cancel and Save stay at the bottom.
 

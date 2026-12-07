@@ -25,6 +25,7 @@ import { ThemeToggle } from '@/components/common/ThemeToggle'
 import { LanguageToggle } from '@/components/common/LanguageToggle'
 import type { TFunction } from 'i18next'
 import { useTranslation } from '@/lib/hooks/use-translation'
+import { forkText } from '@/lib/fork-strings'
 import { Separator } from '@/components/ui/separator'
 import {
   Book,
@@ -42,11 +43,12 @@ import {
   Command,
 } from 'lucide-react'
 
-const getNavigation = (t: TFunction) => [
+const getNavigation = (t: TFunction, voiceName: string) => [
   {
     title: t('navigation.collect'),
     items: [
       { name: t('navigation.sources'), href: '/sources', icon: FileText, iconClass: 'text-sage' },
+      { name: voiceName, href: '/voice', icon: Mic, iconClass: 'text-gold' },
     ],
   },
   {
@@ -87,8 +89,8 @@ function LogoPebbles({ className }: { className?: string }) {
 type CreateTarget = 'source' | 'notebook' | 'podcast'
 
 export function AppSidebar() {
-  const { t } = useTranslation()
-  const navigation = getNavigation(t)
+  const { t, language } = useTranslation()
+  const navigation = getNavigation(t, forkText(language, 'nav'))
   const pathname = usePathname()
   const { logout } = useAuth()
   const { isCollapsed, toggleCollapse } = useSidebarStore()
