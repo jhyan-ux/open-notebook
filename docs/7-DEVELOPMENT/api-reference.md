@@ -54,8 +54,45 @@ Use `/docs` for request and response shapes. This map shows where things are:
 | Credentials | `/api/credentials`, `/api/credentials/{id}/test`, `/api/credentials/{id}/discover`, `/api/credentials/{id}/register-models`, `/api/credentials/migrate-*` |
 | Podcasts | `/api/podcasts/generate`, `/api/podcasts/episodes`, `/api/episode-profiles`, `/api/speaker-profiles` |
 | Background jobs | `/api/commands/jobs`, `/api/commands/jobs/{job_id}` |
-| Embeddings | `/api/embed`, `/api/embeddings/rebuild` |
+| Embeddings | `/api/embed`, `/api/embeddings/rebuild`, `/api/brain/embeddings` (stored vectors; see below) |
 | Settings and config | `/api/settings`, `/api/config`, `/api/capabilities`, `/api/languages`, `/api/auth/status` |
+
+## Stored embeddings
+
+`GET /api/brain/embeddings` returns embeddings already stored in the database, so another service can reuse them instead of computing them again. It does not call an embedding model. Auth is the same password Bearer token as every other `/api` route. There is no separate secret.
+
+`notebooks` is an optional comma-separated list of notebook **names**. Omit it, or send it blank, to include every notebook. Each name is trimmed, then matched exactly (case-sensitive) to the stored name. A name that matches nothing is listed in `missing_notebooks` and does not fail the request. A repeated name is listed once. An empty notebook is not missing.
+
+A note or source that belongs to several of the selected notebooks is returned **once per notebook**. `id`, `content_hash`, and `vector` stay the same; `notebook_id` and `notebook_name` change. Items are ordered by notebook name, then kind (`note`, then `source`), then title, then id.
+
+```json
+{
+  "model": "nomic-embed-text",
+  "dim": 2,
+  "items": [
+    {
+      "id": "note:abc",
+      "kind": "note",
+      "title": "Meeting notes",
+      "notebook_id": "notebook:research",
+      "notebook_name": "Research",
+      "updated": "2026-12-08T04:00:00",
+      "content_hash": "sha256 hex of the text",
+      "chunk_count": 1,
+      "vector": [0.01, -0.02]
+    }
+  ],
+  "missing_notebooks": []
+}
+```
+
+- `model` is the default embedding model's name, or `null` when none is set. `dim` is the length of the vectors in `items` (the most common length if they differ), or `0` when every vector is `null`. Real vectors are longer than the two numbers in the example; `dim` is their length.
+- A note's `vector` is `note.embedding`. `chunk_count` is `1` when that embedding is present and `0` otherwise (`vector` is then `null`).
+- A source's `vector` is the element-wise arithmetic mean of its `source_embedding` rows. For example, chunks `[1, 3]` and `[3, 7]` become `[2, 5]`. This is not the normalized mean used when an embedding is generated. `chunk_count` is how many chunk vectors went into the mean. With none, `vector` is `null` and `chunk_count` is `0`.
+- `content_hash` is the hex SHA-256 of the note's content (UTF-8). For a source it is the hash of `full_text` when that text is non-empty after trimming, otherwise the hash of the title. The text itself is not returned.
+- Only notes linked by an `artifact` edge and sources linked by a `reference` edge are included. A document that is not in a notebook is left out. A document with no embedding is still included.
+
+The handler reads the notebooks, the `artifact` edges, and the `reference` edges, then one `source_embedding` query for those sources (`source` and `embedding` only — not the chunk text).
 
 ## Async operations
 
