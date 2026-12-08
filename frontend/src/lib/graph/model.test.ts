@@ -238,6 +238,24 @@ describe('filterGraph', () => {
     })
     expect(contradictions.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to'])
 
+    const chunkLevel = filterGraph(parsed, {
+      notebooks: [],
+      kinds: ['contradicts'],
+      minScore: 0,
+      pendingOnly: true,
+      level: 'chunk',
+    })
+    expect(chunkLevel.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to', 'similar'])
+
+    const chunkScore = filterGraph(parsed, {
+      notebooks: [],
+      kinds: allKinds,
+      minScore: 0.9,
+      pendingOnly: false,
+      level: 'chunk',
+    })
+    expect(chunkScore.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to'])
+
     const pending = filterGraph(parsed, {
       notebooks: [],
       kinds: allKinds,

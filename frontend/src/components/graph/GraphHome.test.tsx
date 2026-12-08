@@ -127,6 +127,7 @@ describe('GraphHome', () => {
 
   it('filters by notebook, score, type, and suggestions waiting for review', () => {
     render(<GraphHome />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Only suggestions' }))
     expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 3 · Links 2')
@@ -270,6 +271,10 @@ describe('GraphHome', () => {
     expect(harness.level).toBe('chunk')
     expect(screen.getByRole('radio', { name: 'Chunks' })).toBeChecked()
     expect(screen.getByText('Small circles are chunks. Color is the document.')).toBeInTheDocument()
+    expect(screen.queryByText('Link types')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Contradicts' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Extends' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Only suggestions' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'belongs' }))
     expect(screen.queryByTestId('graph-edge-panel')).not.toBeInTheDocument()
@@ -289,14 +294,27 @@ describe('GraphHome', () => {
     expect(harness.openModal).toHaveBeenNthCalledWith(1, 'note', 'note:alpha')
     expect(harness.openModal).toHaveBeenNthCalledWith(2, 'source', 'source:beta')
 
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
+    expect(screen.getByRole('checkbox', { name: 'Related' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Contradicts' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Extends' })).toBeChecked()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Related' }))
-    expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 4 · Links 2')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only suggestions' }))
     expect(screen.queryByText('similar pair')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'belongs' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'belongs home' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Chunks' }))
+    expect(screen.queryByText('Link types')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Only suggestions' })).not.toBeInTheDocument()
+    expect(screen.getByText('similar pair')).toBeInTheDocument()
+    expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 4 · Links 3')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
     expect(harness.level).toBe('doc')
+    expect(screen.getByRole('checkbox', { name: 'Related' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Contradicts' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Extends' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Only suggestions' })).toBeChecked()
+    expect(screen.queryByText('similar pair')).not.toBeInTheDocument()
     expect(screen.getByText('Circles are notes. Color is the notebook.')).toBeInTheDocument()
   })
 

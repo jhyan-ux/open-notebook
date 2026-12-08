@@ -52,6 +52,7 @@ export function GraphFilters({
 }: GraphFiltersProps) {
   const { language } = useTranslation()
   const text = (key: ForkStringKey) => forkText(language, key)
+  const chunkLevel = level === 'chunk'
 
   return (
     <div className="space-y-4">
@@ -97,19 +98,21 @@ export function GraphFilters({
         )}
       </fieldset>
 
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-medium text-foreground">{text('graphFilterKinds')}</legend>
-        {EDGE_KINDS.map((kind) => (
-          <label key={kind} className="flex items-center gap-2 text-sm text-foreground">
-            <Checkbox
-              checked={kinds.includes(kind)}
-              onCheckedChange={(value) => onKinds(toggle(kinds, kind, value === true))}
-              aria-label={text(KIND_LABEL[kind])}
-            />
-            <span>{text(KIND_LABEL[kind])}</span>
-          </label>
-        ))}
-      </fieldset>
+      {chunkLevel ? null : (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-foreground">{text('graphFilterKinds')}</legend>
+          {EDGE_KINDS.map((kind) => (
+            <label key={kind} className="flex items-center gap-2 text-sm text-foreground">
+              <Checkbox
+                checked={kinds.includes(kind)}
+                onCheckedChange={(value) => onKinds(toggle(kinds, kind, value === true))}
+                aria-label={text(KIND_LABEL[kind])}
+              />
+              <span>{text(KIND_LABEL[kind])}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
       <label className="block space-y-1 text-sm text-foreground">
         <span className="flex items-center justify-between gap-3">
@@ -132,14 +135,16 @@ export function GraphFilters({
         />
       </label>
 
-      <label className="flex items-center gap-2 text-sm text-foreground">
-        <Checkbox
-          checked={pendingOnly}
-          onCheckedChange={(value) => onPendingOnly(value === true)}
-          aria-label={text('graphFilterPending')}
-        />
-        <span>{text('graphFilterPending')}</span>
-      </label>
+      {chunkLevel ? null : (
+        <label className="flex items-center gap-2 text-sm text-foreground">
+          <Checkbox
+            checked={pendingOnly}
+            onCheckedChange={(value) => onPendingOnly(value === true)}
+            aria-label={text('graphFilterPending')}
+          />
+          <span>{text('graphFilterPending')}</span>
+        </label>
+      )}
     </div>
   )
 }

@@ -44,9 +44,9 @@ export function GraphHome() {
   const visible = useMemo(
     () =>
       data
-        ? filterGraph(data, { notebooks, kinds, minScore, pendingOnly })
+        ? filterGraph(data, { notebooks, kinds, minScore, pendingOnly, level })
         : { nodes: [], edges: [] },
-    [data, notebooks, kinds, minScore, pendingOnly],
+    [data, notebooks, kinds, minScore, pendingOnly, level],
   )
   const selected = visible.edges.find((edge) => edgeKey(edge) === selectedEdgeKey) ?? null
   const byId = useMemo(() => new Map((data?.nodes ?? []).map((node) => [node.id, node])), [data])

@@ -166,18 +166,20 @@ export function filterGraph(
   const minScore = Number.isFinite(filters.minScore) ? filters.minScore : 0
   const notebooks = new Set(filters.notebooks)
   const kinds = new Set(filters.kinds)
+  const chunkLevel = filters.level === 'chunk'
   const nodes = graph.nodes.filter(
     (node) => notebooks.size === 0 || notebooks.has(node.notebook),
   )
   const visible = new Set(nodes.map((node) => node.id))
   const edges = graph.edges.filter((edge) => {
     if (!visible.has(edge.source) || !visible.has(edge.target)) return false
-    // A chunk always stays tied to its document. Relation filters apply to similar links.
+    // A chunk always stays tied to its document.
     if (edge.type === 'belongs_to') return true
     if (edge.status === 'rejected') return false
     if (edge.score < minScore) return false
-    if (!kinds.has(edge.kind)) return false
-    if (filters.pendingOnly && edge.status !== 'suggested') return false
+    // Link type and "only suggestions" apply to the document graph.
+    if (!chunkLevel && !kinds.has(edge.kind)) return false
+    if (!chunkLevel && filters.pendingOnly && edge.status !== 'suggested') return false
     return true
   })
   return { nodes, edges }

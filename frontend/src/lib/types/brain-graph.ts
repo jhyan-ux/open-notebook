@@ -50,6 +50,8 @@ export interface GraphFilters {
   kinds: string[]
   minScore: number
   pendingOnly: boolean
+  /** Chunk view ignores link type and the suggestions-only switch. */
+  level?: GraphLevel
 }
 
 export type GraphAvailability = 'graph_not_configured' | 'graph_offline' | 'graph_unauthorized'
