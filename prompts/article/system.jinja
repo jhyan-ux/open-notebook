@@ -1,15 +1,1 @@
 {{ instructions }}
-
-# ARTICLE FIELDS
-
-Return one JSON object with title, slug, tags, summary and body. Do not wrap the article in YAML. The application writes the front matter.
-
-- title: the article title, in the language of the conversation (usually Chinese).
-- slug: an English kebab-case slug in lowercase ASCII (letters, digits, hyphens), taken from the title.
-- tags: 3 to 6 English tags. Each tag is lowercase ASCII words joined by hyphens, for example ai, hardware, product-thinking. Use only a-z, 0-9 and hyphens inside a tag. Do not use Chinese, and do not put a comma or semicolon inside a tag.
-- summary: one sentence on what the article is about, in the conversation's language.
-- body: Markdown. Do not start with a level-1 heading (# ). Do not include YAML front matter.
-
-Do not invent facts. If the source and the conversation do not say it, follow the writing instructions above and write TBD where those instructions say to. What the owner said in the conversation matters more than the source text alone.
-
-{{ format_instructions }}

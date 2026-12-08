@@ -172,9 +172,10 @@ const en = {
   graphLegendAnchor: 'Larger circles are the note or source a chunk belongs to.',
   graphLegendBelongs: 'Thin gray lines tie a chunk to its note or source.',
   articleGenerate: 'Generate article',
-  articleGenerating: 'Writing the article…',
+  articleGenerating: 'Generating…',
   articleSaved: 'Saved "{title}" as a source insight. Open it, then choose a notebook to save the note.',
   articleFailed: 'The article could not be written',
+  articleStillRunning: 'The article is still being written in the background. Open this source again in a few minutes.',
 } as const
 
 const zh = {
@@ -341,9 +342,10 @@ const zh = {
   graphLegendAnchor: '大圆点是块所属的笔记或来源。',
   graphLegendBelongs: '细灰线把块连回它的笔记或来源。',
   articleGenerate: '生成文章',
-  articleGenerating: '正在写文章…',
+  articleGenerating: '生成中…',
   articleSaved: '已把「{title}」存成这条来源的洞察。打开它，再选一个笔记本存成笔记。',
   articleFailed: '文章没有写成',
+  articleStillRunning: '文章还在后台写。过几分钟再打开这条来源就能看到。',
 } as const satisfies { [K in keyof typeof en]: string }
 
 const STRINGS = { zh, en }

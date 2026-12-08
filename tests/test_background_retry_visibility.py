@@ -8,6 +8,7 @@ from surreal_commands.core.retry import build_async_retry_instance
 import commands  # noqa: F401 -- import registers the @command decorators
 
 VISIBLE_RETRY_COMMANDS = [
+    "open_notebook.generate_article",
     "open_notebook.run_transformation",
     "open_notebook.embed_note",
     "open_notebook.embed_insight",

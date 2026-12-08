@@ -237,6 +237,25 @@ describe('ChatPanel generate article', () => {
     )
     expect(screen.getByRole('button', { name: 'Generate article' })).toBeDisabled()
   })
+
+  it('shows that an article is generating and ignores another click', async () => {
+    const onGenerateArticle = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatPanel
+        messages={[]}
+        isStreaming={false}
+        contextIndicators={null}
+        onSendMessage={vi.fn()}
+        onGenerateArticle={onGenerateArticle}
+        generatingArticle
+      />
+    )
+
+    const button = screen.getByRole('button', { name: 'Generating…' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(onGenerateArticle).not.toHaveBeenCalled()
+  })
 })
 
 describe('ChatPanel sessions button', () => {

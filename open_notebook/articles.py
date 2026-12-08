@@ -1,29 +1,25 @@
 """Write a website article from one source and its chat, and save it as an insight.
 
-Source chat does not call tools. The graph is one synchronous model call, and
-the chat models reached through Esperanto do not all support ``bind_tools``.
-``POST /api/sources/{source_id}/article`` runs this module instead. The source
-chat page has a button that calls it.
+Source chat does not call tools. ``POST /api/sources/{source_id}/article``
+queues ``generate_article`` instead of waiting on the model. The source chat
+page polls that job.
 
-The transformation named by ``ARTICLE_TRANSFORMATION`` (default ``Article Draft``)
-supplies the writing instructions. ``publish``, ``pinned``, ``graph`` and
-``date`` are filled here. The model supplies the title, slug, tags, summary
-and body. Tags are rewritten to lowercase English before they are counted.
+The system prompt is the default transformation instructions plus the
+transformation named by ``ARTICLE_TRANSFORMATION`` (default ``Article Draft``).
+Whatever that prompt asks the model to write is stored as the insight, with
+no schema and no fields filled in by this module. A leading YAML block is
+read only to name the insight in the UI; the stored text is the model output.
 """
 
+import asyncio
 import os
-import re
-import unicodedata
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Optional, Sequence
-from zoneinfo import ZoneInfo
 
 from ai_prompter import Prompter
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.output_parsers.pydantic import PydanticOutputParser
+from langchain_core.runnables import RunnableConfig
 from loguru import logger
-from pydantic import BaseModel, Field, ValidationError, field_validator
 from surreal_commands import submit_command
 
 from open_notebook.ai.provision import provision_langchain_model
@@ -40,65 +36,13 @@ from open_notebook.exceptions import (
 )
 from open_notebook.utils import clean_thinking_content
 from open_notebook.utils.error_classifier import classify_error
-from open_notebook.utils.front_matter import split_leading_front_matter
+from open_notebook.utils.front_matter import read_front_matter_title
 from open_notebook.utils.text_utils import extract_text_content
 
 ARTICLE_TRANSFORMATION_ENV = "ARTICLE_TRANSFORMATION"
 DEFAULT_ARTICLE_TRANSFORMATION = "Article Draft"
-SHANGHAI = ZoneInfo("Asia/Shanghai")
-
-MIN_TAGS = 3
-MAX_TAGS = 6
-# The comma-separated value after ``tag: ``, not the YAML key.
-MAX_TAG_LINE = 80
-# A raw tag that contains a list separator is dropped whole. The joined line
-# is what the site splits on, so a comma inside one tag would become two.
-_TAG_SEPARATORS = set(",，、;；")
-_TAG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_SLUG_RE = _TAG_RE
-
-TAG_RETRY_NOTE = (
-    "The previous tags were not usable. Return 3 to 6 English tags. "
-    "Each tag is lowercase ASCII words joined by hyphens, using only "
-    "a-z, 0-9 and hyphens, for example ai, hardware, product-thinking. "
-    "Do not put a comma inside a tag. Non-English characters are removed, "
-    "and fewer than 3 tags left means nothing is saved."
-)
-TAG_ERROR = (
-    "The article needs 3 to 6 English tags (lowercase words joined by "
-    "hyphens, at most 80 characters once joined with commas). The model "
-    "did not return enough usable tags, so the article was not saved."
-)
 
 _SAVE_ATTEMPTS = 3
-
-
-class ArticleDraft(BaseModel):
-    """Fields the model is allowed to choose. The front matter around them is built in code."""
-
-    title: str = Field(description="Article title, usually Chinese")
-    slug: str = Field(
-        description="English kebab-case slug: lowercase a-z, digits and hyphens"
-    )
-    tags: list[str] = Field(
-        description=(
-            "3 to 6 English tags. Lowercase ASCII words joined by hyphens, "
-            "for example ai, hardware, product-thinking. No commas inside a tag."
-        )
-    )
-    summary: str = Field(description="One sentence saying what the article is about")
-    body: str = Field(
-        description="Markdown body. No level-1 heading. No YAML front matter."
-    )
-
-    @field_validator("tags", mode="before")
-    @classmethod
-    def _tags_from_a_string(cls, value: object) -> object:
-        # A model that returns one comma-separated string instead of a list
-        # still gets a chance to land in the 3..6 range after normalization.
-        if isinstance(value, str):
-            return re.split(r"[,，、;；]", value)
-        return value
 
 
 @dataclass(frozen=True)
@@ -113,155 +57,6 @@ class ArticleResult:
     insight_id: str
     insight_type: str
     content: str
-
-
-def shanghai_today(now: Optional[datetime] = None) -> str:
-    """Calendar date in Asia/Shanghai as ``YYYY-MM-DD``."""
-    if now is None:
-        moment = datetime.now(SHANGHAI)
-    elif now.tzinfo is None:
-        moment = now.replace(tzinfo=SHANGHAI)
-    else:
-        moment = now.astimezone(SHANGHAI)
-    return moment.date().isoformat()
-
-
-def _ascii_words(value: str) -> str:
-    """Lowercase ASCII words joined by hyphens. Non-ASCII is a word break."""
-    folded = unicodedata.normalize("NFKD", value).lower()
-    pieces = [
-        char if ("a" <= char <= "z" or "0" <= char <= "9") else "-" for char in folded
-    ]
-    return re.sub(r"-{2,}", "-", "".join(pieces)).strip("-")
-
-
-def normalize_tag(raw: str) -> str:
-    """Turn one model tag into lowercase ASCII words joined by hyphens.
-
-    A tag that contains a comma or ``，、;；`` is dropped: those characters
-    split the front matter line. Anything else that is not ``a-z`` or ``0-9``
-    (spaces, punctuation, and non-ASCII) becomes a hyphen between words.
-    An empty result means the tag is dropped.
-    """
-    text = raw.strip()
-    if not text or any(char in _TAG_SEPARATORS for char in text):
-        return ""
-    slug = _ascii_words(text)
-    if not slug or not _TAG_RE.fullmatch(slug):
-        return ""
-    return slug
-
-
-def join_tags(tags: Sequence[str]) -> str:
-    return ", ".join(tags)
-
-
-def normalize_tags(raw: Sequence[str]) -> list[str]:
-    """Dedupe, sanitize, then enforce the count and the 80-character line.
-
-    More than six tags keeps the first six. A joined line longer than 80
-    characters drops tags from the end, and stops at three. Fewer than three
-    is left for the caller to retry.
-    """
-    seen: set[str] = set()
-    tags: list[str] = []
-    for item in raw:
-        if not isinstance(item, str):
-            continue
-        tag = normalize_tag(item)
-        if not tag or tag in seen:
-            continue
-        seen.add(tag)
-        tags.append(tag)
-    if len(tags) > MAX_TAGS:
-        tags = tags[:MAX_TAGS]
-    while len(tags) > MIN_TAGS and len(join_tags(tags)) > MAX_TAG_LINE:
-        tags.pop()
-    return tags
-
-
-def tags_are_valid(tags: Sequence[str]) -> bool:
-    if not MIN_TAGS <= len(tags) <= MAX_TAGS:
-        return False
-    if len(join_tags(tags)) > MAX_TAG_LINE:
-        return False
-    return all(_TAG_RE.fullmatch(tag) for tag in tags)
-
-
-def sanitize_slug(slug: str, title: str = "") -> str:
-    """Lowercase ASCII slug. Falls back to the title, then to ``article``."""
-    for candidate in (slug, title):
-        cleaned = _ascii_words(candidate)
-        if cleaned and _SLUG_RE.fullmatch(cleaned):
-            return cleaned
-    return "article"
-
-
-def yaml_scalar(value: str) -> str:
-    """A YAML value that round-trips as this string. Plain when it is safe."""
-    if (
-        value
-        and value == value.strip()
-        and value.lower() not in {"true", "false", "null", "yes", "no", "~"}
-        and not re.search(r"[:#&*!|>'\"%@`{}\[\]\n\r\t,]", value)
-    ):
-        return value
-    escaped: list[str] = []
-    for char in value:
-        if char == "\\":
-            escaped.append("\\\\")
-        elif char == '"':
-            escaped.append('\\"')
-        elif char == "\n":
-            escaped.append("\\n")
-        elif char == "\r":
-            escaped.append("\\r")
-        elif char == "\t":
-            escaped.append("\\t")
-        else:
-            escaped.append(char)
-    return '"' + "".join(escaped) + '"'
-
-
-def clean_body(body: str) -> str:
-    """Drop a leading front matter block and one leading H1. The assembler writes those."""
-    text = body.strip()
-    split = split_leading_front_matter(text)
-    if split.found:
-        text = split.text.strip()
-    lines = text.splitlines()
-    if lines and (lines[0].startswith("# ") or lines[0] == "#"):
-        lines = lines[1:]
-        while lines and not lines[0].strip():
-            lines = lines[1:]
-        text = "\n".join(lines).strip()
-    return text
-
-
-def assemble_article(
-    *,
-    title: str,
-    slug: str,
-    tags: Sequence[str],
-    summary: str,
-    body: str,
-    today: str,
-) -> str:
-    """Front matter in a fixed order. Booleans and the date are not the model's."""
-    lines = [
-        "---",
-        f"title: {yaml_scalar(title)}",
-        "publish: false",
-        f"slug: {slug}",
-        f"date: {today}",
-        f"tag: {join_tags(tags)}",
-        f"summary: {yaml_scalar(summary)}",
-        "pinned: false",
-        "graph: false",
-        "---",
-        body.rstrip() + "\n",
-    ]
-    return "\n".join(lines)
 
 
 def _matches_transformation(item: Transformation, chosen: str) -> bool:
@@ -328,7 +123,6 @@ def _human_message(
     source: Source,
     messages: Sequence[ConversationTurn],
     instructions: str,
-    reminder: str,
 ) -> str:
     parts = [
         "# SOURCE",
@@ -343,33 +137,71 @@ def _human_message(
     extra = instructions.strip()
     if extra:
         parts.extend(["", "# EXTRA INSTRUCTIONS", extra])
-    if reminder:
-        parts.extend(["", "# RETRY", reminder])
     return "\n".join(parts)
 
 
-def _parse_draft(content: object) -> ArticleDraft:
-    text = clean_thinking_content(extract_text_content(content)).strip()
-    if not text:
-        raise IncompleteGenerationError(
-            "The model returned an empty article. Nothing was saved."
-        )
-    fenced = re.search(
-        r"```(?:json)?\s*(\{.*\})\s*```", text, flags=re.DOTALL | re.IGNORECASE
+def _with_table(table: str, record_id: str) -> str:
+    prefix = f"{table}:"
+    return record_id if record_id.startswith(prefix) else f"{prefix}{record_id}"
+
+
+async def conversation_for_article(
+    source_id: str,
+    *,
+    session_id: Optional[str] = None,
+    messages: Sequence[ConversationTurn] = (),
+) -> list[ConversationTurn]:
+    """The chat to write from.
+
+    A session id is read from source chat when the job runs. Without one, the
+    messages passed with the request are used. Either way an empty chat is
+    allowed: the article is then written from the source alone.
+    """
+    if session_id and session_id.strip():
+        return await _turns_from_session(source_id, session_id.strip())
+    turns: list[ConversationTurn] = []
+    for turn in messages:
+        text = turn.content.strip()
+        if text and turn.role in {"human", "ai"}:
+            turns.append(ConversationTurn(role=turn.role, content=text))
+    return turns
+
+
+async def _turns_from_session(
+    source_id: str, session_id: str
+) -> list[ConversationTurn]:
+    # Imported here so queuing a job does not open the chat checkpoint.
+    from open_notebook.graphs.source_chat import source_chat_graph
+
+    full_source_id = _with_table("source", source_id)
+    full_session_id = _with_table("chat_session", session_id)
+    relation = await repo_query(
+        "SELECT * FROM refers_to WHERE in = $session_id AND out = $source_id",
+        {
+            "session_id": ensure_record_id(full_session_id),
+            "source_id": ensure_record_id(full_source_id),
+        },
     )
-    candidate = fenced.group(1) if fenced else text
-    start = candidate.find("{")
-    end = candidate.rfind("}")
-    if start == -1 or end <= start:
-        raise IncompleteGenerationError(
-            "The model did not return the article fields. Nothing was saved."
-        )
-    try:
-        return ArticleDraft.model_validate_json(candidate[start : end + 1])
-    except ValidationError as exc:
-        raise IncompleteGenerationError(
-            "The model did not return the article fields. Nothing was saved."
-        ) from exc
+    if not relation:
+        raise NotFoundError("Session not found for this source")
+
+    thread_state = await asyncio.to_thread(
+        source_chat_graph.get_state,
+        config=RunnableConfig(configurable={"thread_id": full_session_id}),
+    )
+    raw_messages: list = []
+    if thread_state and thread_state.values:
+        raw_messages = thread_state.values.get("messages") or []
+
+    turns: list[ConversationTurn] = []
+    for message in raw_messages:
+        role = getattr(message, "type", None)
+        if role not in {"human", "ai"}:
+            continue
+        text = extract_text_content(getattr(message, "content", "")).strip()
+        if text:
+            turns.append(ConversationTurn(role=role, content=text))
+    return turns
 
 
 def _reject_truncated(response: object) -> None:
@@ -385,7 +217,12 @@ def _reject_truncated(response: object) -> None:
             )
 
 
-async def _writing_instructions(transformation: Transformation) -> str:
+async def _system_prompt(transformation: Transformation) -> str:
+    """Default transformation instructions, then the Article Draft prompt.
+
+    The transformation prompt is user-controlled text. It is passed into a
+    fixed template as a variable, never compiled as the template itself.
+    """
     instructions = (transformation.prompt or "").strip()
     if not instructions:
         raise ConfigurationError(
@@ -396,7 +233,9 @@ async def _writing_instructions(transformation: Transformation) -> str:
         instructions = (
             f"{default_prompts.transformation_instructions}\n\n{instructions}"
         )
-    return instructions
+    return Prompter(prompt_template="article/system").render(
+        data={"instructions": instructions}
+    )
 
 
 async def persist_article_insight(
@@ -465,9 +304,12 @@ async def generate_source_article(
     messages: Sequence[ConversationTurn] = (),
     instructions: str = "",
     transformation: Optional[Transformation] = None,
-    now: Optional[datetime] = None,
 ) -> ArticleResult:
-    """Draft the article and store it as an insight of ``source``."""
+    """Draft the article and store the model output as an insight of ``source``.
+
+    The text is saved as the model wrote it, after thinking content is removed.
+    The Article Draft prompt decides the shape, including any front matter.
+    """
     if not source.full_text or not source.full_text.strip():
         raise InvalidInputError("Source has no text content")
     if not source.id:
@@ -475,62 +317,30 @@ async def generate_source_article(
 
     try:
         rules = transformation or await resolve_article_transformation()
-        writing = await _writing_instructions(rules)
-        parser: PydanticOutputParser[ArticleDraft] = PydanticOutputParser(
-            pydantic_object=ArticleDraft
-        )
-        system_prompt = Prompter(
-            prompt_template="article/system",
-            parser=parser,  # type: ignore[arg-type]
-        ).render(data={"instructions": writing})
-
-        human = _human_message(source, messages, instructions, "")
+        system_prompt = await _system_prompt(rules)
+        human = _human_message(source, messages, instructions)
         model = await provision_langchain_model(
             system_prompt + human,
             rules.model_id,
             "transformation",
             max_tokens=8192,
-            structured={"type": "json"},
         )
-
-        async def one_draft(reminder: str) -> tuple[ArticleDraft, list[str]]:
-            payload = [
+        response = await model.ainvoke(
+            [
                 SystemMessage(content=system_prompt),
-                HumanMessage(
-                    content=_human_message(source, messages, instructions, reminder)
-                ),
+                HumanMessage(content=human),
             ]
-            response = await model.ainvoke(payload)
-            _reject_truncated(response)
-            draft = _parse_draft(response.content)
-            return draft, normalize_tags(draft.tags)
-
-        draft, tags = await one_draft("")
-        if not tags_are_valid(tags):
-            draft, tags = await one_draft(TAG_RETRY_NOTE)
-            if not tags_are_valid(tags):
-                raise IncompleteGenerationError(TAG_ERROR)
-
-        title = draft.title.strip()
-        summary = draft.summary.strip()
-        body = clean_body(draft.body)
-        if not title or not summary or not body:
+        )
+        _reject_truncated(response)
+        content = clean_thinking_content(extract_text_content(response.content)).strip()
+        if not content:
             raise IncompleteGenerationError(
-                "The model returned an article with an empty title, summary "
-                "or body. Nothing was saved."
+                "The model returned an empty article. Nothing was saved."
             )
 
-        content = assemble_article(
-            title=title,
-            slug=sanitize_slug(draft.slug, title),
-            tags=tags,
-            summary=summary,
-            body=body,
-            today=shanghai_today(now),
-        )
         insight_id = await persist_article_insight(str(source.id), rules.title, content)
         return ArticleResult(
-            title=title,
+            title=read_front_matter_title(content) or "",
             insight_id=insight_id,
             insight_type=rules.title,
             content=content,
