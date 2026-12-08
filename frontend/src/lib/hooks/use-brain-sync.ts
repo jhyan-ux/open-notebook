@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast as sonnerToast } from 'sonner'
 
 import {
   brainSyncApi,
   syncAvailability,
   syncErrorMessage,
   syncIsRunning,
+  syncTimedOut,
 } from '@/lib/api/brain-sync'
 import { forkText } from '@/lib/fork-strings'
 import { useToast } from '@/lib/hooks/use-toast'
@@ -37,12 +39,10 @@ export function useRunSync() {
 
   return useMutation({
     mutationFn: brainSyncApi.run,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: BRAIN_SYNC_KEYS.all })
-    },
-    onError: async (error: unknown) => {
-      if (syncIsRunning(error)) {
-        await queryClient.invalidateQueries({ queryKey: BRAIN_SYNC_KEYS.all })
+    onError: (error: unknown) => {
+      if (syncIsRunning(error)) return
+      if (syncTimedOut(error)) {
+        sonnerToast.message(forkText(language, 'syncMayStillBeRunning'))
         return
       }
       toast({
@@ -50,6 +50,9 @@ export function useRunSync() {
         description: syncErrorMessage(error) || undefined,
         variant: 'destructive',
       })
+    },
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: BRAIN_SYNC_KEYS.state })
     },
   })
 }

@@ -7,7 +7,10 @@
 The token stays on the server: it is never written to logs and never copied
 into a response. Calls bypass ``HTTP_PROXY`` / ``HTTPS_PROXY`` / ``ALL_PROXY``
 (``trust_env=False``). Redirects are not followed, so the bearer token cannot
-be sent to another host. The timeout is 5 seconds.
+be sent to another host. Reading state times out after 5 seconds. Starting a
+sync uses that same connect, write, and pool limit, and waits up to 120
+seconds to read the response: a manual run writes to the site and GitHub
+before it answers. A read timeout is still a connection failure.
 
 Missing configuration, a connection failure, and an upstream 401 are all 503,
 so the browser does not treat them as a notebook logout. A downstream 409
@@ -24,6 +27,8 @@ from loguru import logger
 router = APIRouter(prefix="/brain/sync")
 
 _TIMEOUT = httpx.Timeout(5.0)
+# A manual sync answers only after the site write and the GitHub commit.
+_RUN_TIMEOUT = httpx.Timeout(5.0, read=120.0)
 
 _NOT_CONFIGURED = "Sync service is not configured."
 _OFFLINE = "Sync service is offline."
@@ -85,7 +90,11 @@ def _forward_headers(response: httpx.Response, token: str) -> dict[str, str]:
 
 
 async def _proxy(
-    method: str, upstream_path: str, *, body: bytes | None = None
+    method: str,
+    upstream_path: str,
+    *,
+    body: bytes | None = None,
+    timeout: httpx.Timeout | None = None,
 ) -> Response:
     creds = _credentials()
     if creds is None:
@@ -98,7 +107,7 @@ async def _proxy(
 
     try:
         async with httpx.AsyncClient(
-            timeout=_TIMEOUT,
+            timeout=_TIMEOUT if timeout is None else timeout,
             follow_redirects=False,
             trust_env=False,
         ) as client:
@@ -129,4 +138,4 @@ async def sync_state() -> Response:
 @router.post("/run")
 async def sync_run() -> Response:
     # The panel does not send a body. brain-sync accepts ``{}``.
-    return await _proxy("POST", "sync/run", body=b"{}")
+    return await _proxy("POST", "sync/run", body=b"{}", timeout=_RUN_TIMEOUT)
