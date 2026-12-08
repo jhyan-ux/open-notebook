@@ -12,6 +12,16 @@ export const BRAIN_GRAPH_KEYS = {
   graph: ['brain-graph', 'snapshot'] as const,
 }
 
+export function useChunkText(chunkId: string | null) {
+  return useQuery({
+    queryKey: ['brain-graph', 'chunk-text', chunkId],
+    queryFn: () => brainGraphApi.chunkText(chunkId as string),
+    enabled: Boolean(chunkId),
+    retry: false,
+    staleTime: 60_000,
+  })
+}
+
 export function useGraph(level: GraphLevel = 'chunk') {
   return useQuery({
     queryKey: [...BRAIN_GRAPH_KEYS.graph, level],

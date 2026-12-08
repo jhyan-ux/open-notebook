@@ -17,6 +17,7 @@ const harness = vi.hoisted(() => ({
   },
   mutation: { isPending: false },
   level: undefined as string | undefined,
+  chunkText: '' as string,
 }))
 
 vi.mock('@/lib/hooks/use-modal-manager', () => ({
@@ -38,6 +39,7 @@ vi.mock('@/lib/hooks/use-brain-graph', () => ({
     mutate: harness.mutate,
     isPending: harness.mutation.isPending,
   }),
+  useChunkText: () => ({ data: harness.chunkText, isFetching: false, isError: false }),
 }))
 
 vi.mock('@/components/graph/GraphCanvas', () => ({
@@ -109,10 +111,12 @@ describe('GraphHome', () => {
     harness.graph.error = null
     harness.mutation.isPending = false
     harness.level = undefined
+    harness.chunkText = ''
   })
 
   it('draws the visible links and opens a note or source without leaving the page', () => {
     render(<GraphHome />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
     expect(screen.getByRole('heading', { name: 'Knowledge graph' })).toBeInTheDocument()
     expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 3 · Links 3')
     expect(screen.getByText('same topic')).toBeInTheDocument()
@@ -153,6 +157,7 @@ describe('GraphHome', () => {
 
   it('confirms or ignores the selected link and does not edit the note', () => {
     render(<GraphHome />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
     fireEvent.click(screen.getByRole('button', { name: 'same topic' }))
     expect(screen.getByText('This only updates the link. The note stays as it is.')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('graph-confirm'))
@@ -175,6 +180,7 @@ describe('GraphHome', () => {
   it('keeps the picture when the snapshot is stale', () => {
     harness.graph.data = { ...payload, stale: true }
     render(<GraphHome />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
     expect(screen.getByTestId('graph-stale')).toHaveTextContent('This graph is out of date')
     expect(screen.getByTestId('graph-canvas')).toBeInTheDocument()
   })
@@ -266,33 +272,39 @@ describe('GraphHome', () => {
       generated_at: '',
       stale: false,
     }
+    harness.chunkText = 'stored passage for the note chunk'
     harness.graph.data = chunkGraph
     render(<GraphHome />)
     expect(harness.level).toBe('chunk')
     expect(screen.getByRole('radio', { name: 'Chunks' })).toBeChecked()
-    expect(screen.getByText('Small circles are chunks. Color is the document.')).toBeInTheDocument()
+    expect(screen.getByText('Lines are similarities between chunks. Hover or click a chunk to see its source document.')).toBeInTheDocument()
+    expect(screen.getByText('Circles are chunks. Color is the document.')).toBeInTheDocument()
     expect(screen.queryByText('Link types')).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: 'Contradicts' })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: 'Extends' })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: 'Only suggestions' })).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: 'belongs' }))
-    expect(screen.queryByTestId('graph-edge-panel')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'belongs' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'canvas Alpha' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 2 · Links 1')
 
     fireEvent.click(screen.getByRole('button', { name: 'similar pair' }))
-    const panel = screen.getByTestId('graph-edge-panel')
-    expect(panel).toHaveTextContent('Alpha · #2')
-    expect(panel).toHaveTextContent('alpha preview')
-    expect(panel).toHaveTextContent('Clip · #0')
-    expect(panel).toHaveTextContent('clip preview')
-    expect(panel).toHaveTextContent('0.80')
+    const edgePanel = screen.getByTestId('graph-edge-panel')
+    expect(edgePanel).toHaveTextContent('alpha preview')
+    expect(edgePanel).toHaveTextContent('clip preview')
+    expect(edgePanel).toHaveTextContent('0.80')
     expect(screen.queryByTestId('graph-confirm')).not.toBeInTheDocument()
     expect(harness.mutate).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'canvas chunk-alpha' }))
-    fireEvent.click(screen.getByRole('button', { name: 'canvas chunk-clip' }))
-    expect(harness.openModal).toHaveBeenNthCalledWith(1, 'note', 'note:alpha')
-    expect(harness.openModal).toHaveBeenNthCalledWith(2, 'source', 'source:beta')
+    const chunkPanel = screen.getByTestId('graph-chunk-panel')
+    expect(screen.getByTestId('graph-chunk-text')).toHaveTextContent('stored passage for the note chunk')
+    expect(chunkPanel).toHaveTextContent('clip preview')
+    expect(chunkPanel).toHaveTextContent('0.80')
+    expect(chunkPanel).toHaveTextContent('Chunk 3')
+    expect(chunkPanel).toHaveTextContent('Site')
+    expect(harness.openModal).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('graph-chunk-parent'))
+    expect(harness.openModal).toHaveBeenCalledWith('note', 'note:alpha')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
     expect(screen.getByRole('checkbox', { name: 'Related' })).toBeChecked()
@@ -306,7 +318,8 @@ describe('GraphHome', () => {
     expect(screen.queryByText('Link types')).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: 'Only suggestions' })).not.toBeInTheDocument()
     expect(screen.getByText('similar pair')).toBeInTheDocument()
-    expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 4 · Links 3')
+    expect(screen.queryByRole('button', { name: 'belongs' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 2 · Links 1')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
     expect(harness.level).toBe('doc')

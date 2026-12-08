@@ -259,6 +259,6 @@ describe('drawScene', () => {
     const color = nodeFillVar(chunkA)
     expect(nodeFillVar(chunkB)).toBe(color)
     expect(calls.filter((call) => call === `fillStyle:${color}`).length).toBeGreaterThanOrEqual(2)
-    expect(calls).toContain('Alpha · #1')
+    expect(calls).toContain('one')
   })
 })

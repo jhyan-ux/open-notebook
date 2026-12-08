@@ -167,19 +167,20 @@ export function filterGraph(
   const notebooks = new Set(filters.notebooks)
   const kinds = new Set(filters.kinds)
   const chunkLevel = filters.level === 'chunk'
-  const nodes = graph.nodes.filter(
-    (node) => notebooks.size === 0 || notebooks.has(node.notebook),
-  )
+  const nodes = graph.nodes.filter((node) => {
+    if (chunkLevel && node.kind !== 'chunk') return false
+    return notebooks.size === 0 || notebooks.has(node.notebook)
+  })
   const visible = new Set(nodes.map((node) => node.id))
   const edges = graph.edges.filter((edge) => {
     if (!visible.has(edge.source) || !visible.has(edge.target)) return false
-    // A chunk always stays tied to its document.
+    // The chunk view is only chunk–chunk similarity. Document anchors stay in the payload.
+    if (chunkLevel) return edge.type === 'similar' && edge.score >= minScore
     if (edge.type === 'belongs_to') return true
     if (edge.status === 'rejected') return false
     if (edge.score < minScore) return false
-    // Link type and "only suggestions" apply to the document graph.
-    if (!chunkLevel && !kinds.has(edge.kind)) return false
-    if (!chunkLevel && filters.pendingOnly && edge.status !== 'suggested') return false
+    if (!kinds.has(edge.kind)) return false
+    if (filters.pendingOnly && edge.status !== 'suggested') return false
     return true
   })
   return { nodes, edges }
@@ -217,6 +218,11 @@ export function nodeFillVar(node: Pick<GraphNode, 'kind' | 'notebook' | 'doc_id'
   return notebookColorVar(node.notebook || node.kind)
 }
 
+/** Stored order is zero-based. The page shows the first chunk as 1. */
+export function displayedChunkOrder(order: number): number {
+  return order + 1
+}
+
 export function chunkHeading(node: {
   id: string
   doc_title?: string
@@ -230,16 +236,59 @@ export function chunkHeading(node: {
   return title || node.id
 }
 
-export function chunkTooltip(node: {
+export function chunkTooltip(
+  node: {
+    id: string
+    doc_title?: string
+    title?: string
+    text_preview?: string
+  },
+  orderLabel: string,
+): string {
+  const title = (node.doc_title || node.title || '').trim() || node.id
+  const preview = (node.text_preview || '').trim()
+  const lines = [title]
+  if (orderLabel.trim()) lines.push(orderLabel.trim())
+  if (preview) lines.push(preview)
+  return lines.join('\n')
+}
+
+/** About twenty characters of the chunk, for a label drawn only when zoomed in. */
+export function chunkMark(node: {
   id: string
+  text_preview?: string
   doc_title?: string
   title?: string
-  order?: number
-  text_preview?: string
 }): string {
-  const preview = (node.text_preview || '').trim()
-  const head = chunkHeading(node)
-  return preview ? `${head}\n${preview}` : head
+  const preview = (node.text_preview || '').replace(/\s+/g, ' ').trim()
+  const source = preview || (node.doc_title || node.title || '').trim() || node.id
+  return Array.from(source).slice(0, 20).join('')
+}
+
+/** Chunk labels appear after the user zooms past the fitted view. */
+export function showChunkLabels(scale: number, fitScale: number): boolean {
+  if (!Number.isFinite(scale) || scale <= 0) return false
+  const base = Number.isFinite(fitScale) && fitScale > 0 ? fitScale : 1
+  return scale >= Math.max(1.15, base * 1.25)
+}
+
+export function similarNeighbors(
+  nodeId: string,
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+): Array<{ node: GraphNode; score: number }> {
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const found: Array<{ node: GraphNode; score: number }> = []
+  for (const edge of edges) {
+    if (edge.type !== 'similar') continue
+    const otherId = edge.source === nodeId ? edge.target : edge.target === nodeId ? edge.source : ''
+    if (!otherId) continue
+    const other = byId.get(otherId)
+    if (!other || other.kind !== 'chunk') continue
+    found.push({ node: other, score: edge.score })
+  }
+  found.sort((left, right) => right.score - left.score || left.node.id.localeCompare(right.node.id))
+  return found
 }
 
 /** Force-link length. Document links stay at the original distance. */
