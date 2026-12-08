@@ -32,8 +32,8 @@
 - `open_notebook/utils/front_matter.py`（新增）：识别文首 YAML front matter。没有结束行就当普通正文。
 - `commands/embedding_commands.py`：`embed_note` 只嵌入正文，不改库里的笔记。正文为空就把 `note.embedding` 写成空。`embed_source` 仅在 `full_text` 以同一块开头时去掉它，不改 `full_text`。
 - `tests/test_front_matter.py`、`tests/test_embed_front_matter.py`（新增）：剥离、嵌入收到的是正文、来源、以及只重算笔记的重建。
-- `open_notebook/articles.py`、`prompts/article/system.jinja`、`api/routers/articles.py`（新增）：从来源和来源聊天写网站文章，存成这条来源的洞察。`api/main.py` 多注册一行这个路由。
-- `frontend/src/app/(dashboard)/sources/[id]/page.tsx`、`frontend/src/components/sources/ChatPanel.tsx`：来源聊天里有「生成文章」按钮。文案在 `fork-strings.ts`，不改 `locales/`。
+- `open_notebook/articles.py`、`prompts/article/system.jinja`、`api/routers/articles.py`、`commands/article_commands.py`（新增）：从来源和来源聊天写网站文章，放进后台任务，存成这条来源的洞察。系统提示是默认 transformation 说明加上 Article Draft 的 prompt。模型写出的原文直接保存，代码不补 front matter，也不校验 tag。`api/main.py` 多注册一行这个路由。`commands/__init__.py` 注册 `generate_article`，worker 才会执行。
+- `frontend/src/app/(dashboard)/sources/[id]/page.tsx`、`frontend/src/components/sources/ChatPanel.tsx`、`frontend/src/lib/hooks/use-article-generation.ts`、`frontend/src/lib/article-job.ts`：来源聊天里有「生成文章」按钮。点击后按钮变为「生成中…」，每隔几秒查询任务状态，离开页面不会取消任务。文案在 `fork-strings.ts`，不改 `locales/`。
 - `open_notebook/domain/notebook.py`：洞察存成笔记时，如果正文开头的 YAML 里有 `title`，笔记标题用它。正文原样保留，包括 front matter。
 
 ## 同步上游
@@ -42,7 +42,7 @@
 2. `git fetch upstream --tags`
 3. 从本仓库 `main` 开同步分支，例如 `sync/v1.17.0`
 4. 合并要跟上的上游 tag：`git merge v1.17.0`
-5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice`、`brain_sync`、`brain_graph` 和 `brain_embeddings` 注册，`frontend/package.json` 里的 d3 声明，`AppSidebar.tsx` 里的「语音」「同步」和「知识图谱」入口，以及 `open_notebook/utils/front_matter.py`、`commands/embedding_commands.py` 里去掉文首 YAML 的改动、`api/routers/brain_embeddings.py` 里笔记偏移指向正文的改动
+5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice`、`brain_sync`、`brain_graph`、`brain_embeddings` 和 `articles` 注册，`frontend/package.json` 里的 d3 声明，`AppSidebar.tsx` 里的「语音」「同步」和「知识图谱」入口，来源聊天的「生成文章」按钮，以及 `open_notebook/utils/front_matter.py`、`commands/embedding_commands.py` 里去掉文首 YAML 的改动、`api/routers/brain_embeddings.py` 里笔记偏移指向正文的改动、`open_notebook/articles.py` 和 `commands/article_commands.py`
 6. 跑测试。仓库根目录：`uv run ruff check .`、`uv run ruff format --check .`、`uv run python -m mypy .`、`uv run pytest tests/`。`frontend/` 里：`npm run lint`、`npm run test`、`npm run build`
 7. 向本仓库 `main` 开 PR。不要直接推 `main`
 

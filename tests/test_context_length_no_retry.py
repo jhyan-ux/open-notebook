@@ -35,6 +35,7 @@ OPENROUTER_CONTEXT_LENGTH_400 = (
 
 # Commands whose retry config must treat context-length errors as permanent.
 RETRY_COMMANDS = [
+    "open_notebook.generate_article",
     "open_notebook.process_source",
     "open_notebook.run_transformation",
 ]

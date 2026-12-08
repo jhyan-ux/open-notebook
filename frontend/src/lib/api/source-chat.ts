@@ -55,9 +55,11 @@ export const sourceChatApi = {
     }
   ) => {
     const response = await apiClient.post<{
-      title: string
-      insight_id: string
-      insight_type: string
+      command_id?: string
+      status: string
+      title?: string
+      insight_id?: string
+      insight_type?: string
     }>(`/sources/${sourceId}/article`, data)
     return response.data
   },

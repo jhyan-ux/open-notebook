@@ -1,18 +1,26 @@
-"""Generate a website article from a source and its chat."""
+"""Queue a website article from a source and its chat.
 
-import asyncio
-from typing import Any, List, Literal, Optional
+Generation runs in the worker. This route checks the source and the session,
+then returns the job id. ``?wait=true`` runs the same command in the request
+for tests and the CLI; the page does not use it, because a tunnel will close
+a request that stays open for minutes.
+"""
 
-from fastapi import APIRouter, HTTPException, Path
-from langchain_core.runnables import RunnableConfig
+from typing import List, Literal, Optional
+
+from fastapi import APIRouter, HTTPException, Path, Query
+from fastapi.responses import JSONResponse
 from loguru import logger
 from pydantic import BaseModel, Field
 
+from api.command_service import CommandService
 from api.routers._chat_shared import get_source_or_404, get_verified_source_session
-from open_notebook.articles import ConversationTurn, generate_source_article
-from open_notebook.exceptions import OpenNotebookError
-from open_notebook.graphs.source_chat import source_chat_graph
-from open_notebook.utils.text_utils import extract_text_content
+from commands.article_commands import (
+    GenerateArticleInput,
+    GenerateArticleMessage,
+    generate_article_command,
+)
+from open_notebook.exceptions import InvalidInputError, OpenNotebookError
 
 router = APIRouter()
 
@@ -39,71 +47,91 @@ class GenerateArticleRequest(BaseModel):
 
 
 class GenerateArticleResponse(BaseModel):
-    title: str
-    insight_id: str
-    insight_type: str
+    command_id: Optional[str] = None
+    status: str
+    title: Optional[str] = None
+    insight_id: Optional[str] = None
+    insight_type: Optional[str] = None
 
 
-def _turns_from_request(
-    messages: Optional[List[ArticleMessageIn]],
-) -> list[ConversationTurn]:
-    turns: list[ConversationTurn] = []
-    for message in messages or []:
-        text = message.content.strip()
-        if text:
-            turns.append(ConversationTurn(role=message.type, content=text))
-    return turns
-
-
-async def _turns_from_session(full_session_id: str) -> list[ConversationTurn]:
-    thread_state = await asyncio.to_thread(
-        source_chat_graph.get_state,
-        config=RunnableConfig(configurable={"thread_id": full_session_id}),
+def _job_input(
+    source_id: str,
+    request: GenerateArticleRequest,
+    session_id: Optional[str],
+) -> GenerateArticleInput:
+    messages: list[GenerateArticleMessage] = []
+    if not session_id:
+        for message in request.messages or []:
+            text = message.content.strip()
+            if text:
+                messages.append(GenerateArticleMessage(role=message.type, content=text))
+    return GenerateArticleInput(
+        source_id=source_id,
+        session_id=session_id,
+        messages=messages,
+        instructions=request.instructions,
     )
-    raw_messages: list[Any] = []
-    if thread_state and thread_state.values:
-        raw_messages = thread_state.values.get("messages") or []
-
-    turns: list[ConversationTurn] = []
-    for message in raw_messages:
-        role = getattr(message, "type", None)
-        if role not in {"human", "ai"}:
-            continue
-        text = extract_text_content(getattr(message, "content", "")).strip()
-        if text:
-            turns.append(ConversationTurn(role=role, content=text))
-    return turns
 
 
-@router.post("/sources/{source_id}/article", response_model=GenerateArticleResponse)
+def _command_args(job: GenerateArticleInput) -> dict:
+    return {
+        "source_id": job.source_id,
+        "session_id": job.session_id,
+        "messages": [message.model_dump() for message in job.messages],
+        "instructions": job.instructions,
+    }
+
+
+@router.post(
+    "/sources/{source_id}/article",
+    response_model=GenerateArticleResponse,
+    response_model_exclude_none=True,
+    status_code=202,
+)
 async def generate_article(
     request: GenerateArticleRequest,
     source_id: str = Path(..., description="Source ID"),
+    wait: bool = Query(
+        False,
+        description="Run the article in this request and return it. "
+        "The default queues a background job and returns immediately.",
+    ),
 ):
-    """Write an article from this source and save it as a source insight."""
+    """Queue an article for this source. The worker saves it as an insight."""
     try:
+        full_session_id: Optional[str] = None
         if request.session_id:
             (
-                _source_record_id,
+                full_source_id,
                 source,
                 full_session_id,
                 _session,
             ) = await get_verified_source_session(source_id, request.session_id)
-            turns = await _turns_from_session(full_session_id)
         else:
-            _source_record_id, source = await get_source_or_404(source_id)
-            turns = _turns_from_request(request.messages)
+            full_source_id, source = await get_source_or_404(source_id)
 
-        result = await generate_source_article(
-            source,
-            messages=turns,
-            instructions=request.instructions,
+        if not source.full_text or not source.full_text.strip():
+            raise InvalidInputError("Source has no text content")
+
+        job = _job_input(full_source_id, request, full_session_id)
+        if wait:
+            result = await generate_article_command(job)
+            body = GenerateArticleResponse(
+                status="completed",
+                title=result.title or None,
+                insight_id=result.insight_id,
+                insight_type=result.insight_type or None,
+            )
+            return JSONResponse(
+                status_code=200, content=body.model_dump(exclude_none=True)
+            )
+
+        command_id = await CommandService.submit_command_job(
+            "open_notebook",
+            "generate_article",
+            _command_args(job),
         )
-        return GenerateArticleResponse(
-            title=result.title,
-            insight_id=result.insight_id,
-            insight_type=result.insight_type,
-        )
+        return GenerateArticleResponse(command_id=command_id, status="queued")
     except HTTPException:
         raise
     except OpenNotebookError:
