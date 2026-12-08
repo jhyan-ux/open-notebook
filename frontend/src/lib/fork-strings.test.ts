@@ -22,6 +22,10 @@ describe('forkLocale', () => {
     expect(forkText('zh-CN', 'graphActionHint')).toContain('不改笔记')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('publish: true')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('source 不会同步')
+    expect(forkText('zh-CN', 'syncMayStillBeRunning')).toBe('同步可能仍在进行，已刷新状态')
+    expect(forkText('en-US', 'syncMayStillBeRunning')).toBe(
+      'The sync may still be running. Status has been refreshed.',
+    )
   })
 
   it('falls back to English for every other language', () => {

@@ -111,6 +111,7 @@ const en = {
   syncUnauthorizedBody:
     'Check that open_notebook and brain-sync use the same BRAIN_TOKEN. The token is not shown here.',
   syncGenericErrorTitle: 'Sync status could not be loaded',
+  syncMayStillBeRunning: 'The sync may still be running. Status has been refreshed.',
   syncFootnote:
     'Only notes in the Site articles notebook are synced. Front matter needs publish: true and date: YYYY-MM-DD. Sources are not synced.',
   graphNav: 'Knowledge graph',
@@ -289,6 +290,7 @@ const zh = {
   syncUnauthorizedBody:
     '请确认 open_notebook 和 brain-sync 的 BRAIN_TOKEN 是同一个值。这里不会显示凭证。',
   syncGenericErrorTitle: '同步状态加载失败',
+  syncMayStillBeRunning: '同步可能仍在进行，已刷新状态',
   syncFootnote:
     '只同步「网站文章」笔记本里的 note，前置信息需要写 publish: true 和 date: YYYY-MM-DD；source 不会同步。',
   graphNav: '知识图谱',

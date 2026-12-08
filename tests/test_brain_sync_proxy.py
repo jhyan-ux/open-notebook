@@ -54,6 +54,53 @@ def test_timeout_is_five_seconds():
     assert brain_sync._TIMEOUT.pool == 5.0
 
 
+def test_run_read_timeout_is_two_minutes():
+    assert brain_sync._RUN_TIMEOUT.read == 120.0
+    assert brain_sync._RUN_TIMEOUT.connect == 5.0
+    assert brain_sync._RUN_TIMEOUT.write == 5.0
+    assert brain_sync._RUN_TIMEOUT.pool == 5.0
+
+
+def test_slow_run_is_not_cut_off_by_the_state_timeout(brain, monkeypatch):
+    seen: list[httpx.Timeout] = []
+    real = httpx.AsyncClient
+
+    def capture(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        timeout = kwargs.get("timeout")
+        if isinstance(timeout, httpx.Timeout):
+            seen.append(timeout)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", capture)
+    brain.hang = True
+    brain.hang_seconds = 0.4
+    monkeypatch.setattr(brain_sync, "_TIMEOUT", httpx.Timeout(0.2))
+    client = _client_for(brain, monkeypatch)
+
+    ran = client.post("/api/brain/sync/run")
+    assert ran.status_code == 200
+    assert ran.json()["reason"] == "manual"
+    assert ran.json()["failed"] is False
+    assert seen[-1].read == 120.0
+    assert seen[-1].connect == 5.0
+    assert seen[-1].write == 5.0
+    assert seen[-1].pool == 5.0
+
+    state = client.get("/api/brain/sync/state")
+    assert state.status_code == 503
+    assert state.json()["code"] == "sync_offline"
+    assert seen[-1].read == 0.2
+
+
+def test_run_connection_failure_stays_offline(monkeypatch):
+    monkeypatch.setenv("BRAIN_GRAPH_URL", f"http://127.0.0.1:{_closed_port()}")
+    monkeypatch.setenv("BRAIN_TOKEN", "brain-token-do-not-leak")
+    response = TestClient(_app()).post("/api/brain/sync/run")
+    assert response.status_code == 503
+    assert response.json()["code"] == "sync_offline"
+    assert "brain-token-do-not-leak" not in response.text
+
+
 def test_not_configured_when_url_or_token_missing(monkeypatch):
     monkeypatch.delenv("BRAIN_GRAPH_URL", raising=False)
     monkeypatch.delenv("BRAIN_TOKEN", raising=False)

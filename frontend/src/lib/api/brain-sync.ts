@@ -39,6 +39,13 @@ export function syncIsRunning(error: unknown): boolean {
   return syncErrorCode(error) === 'running'
 }
 
+/** The browser stopped waiting. The upstream sync may still be running. */
+export function syncTimedOut(error: unknown): boolean {
+  if (!isAxiosError(error) || error.response) return false
+  if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') return true
+  return /timeout/i.test(error.message)
+}
+
 export function syncErrorMessage(error: unknown): string {
   if (!isAxiosError(error)) return ''
   const data = error.response?.data as { error?: unknown; detail?: unknown } | undefined
