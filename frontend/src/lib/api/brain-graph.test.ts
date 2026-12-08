@@ -1,7 +1,7 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, it } from 'vitest'
 
-import { graphAvailability, graphQuery, graphStatusPath } from './brain-graph'
+import { chunkRecordId, chunkTextPath, graphAvailability, graphQuery, graphStatusPath } from './brain-graph'
 
 function httpError(status: number, data: Record<string, unknown>) {
   const error = new AxiosError('graph')
@@ -33,6 +33,18 @@ describe('graphQuery', () => {
       graphQuery({ level: 'chunk', kinds: ['related', 'contradicts', 'extends'], notebooks: [] }),
     ).toEqual({ level: 'chunk' })
     expect(graphQuery({ level: 'secret' as 'doc' })).toBeUndefined()
+  })
+})
+
+describe('chunkTextPath', () => {
+  it('requests only a note or source-embedding id', () => {
+    expect(chunkTextPath('note:abc')).toBe('/brain/chunk/note%3Aabc')
+    expect(chunkTextPath('source_embedding:c1')).toBe('/brain/chunk/source_embedding%3Ac1')
+    expect(chunkTextPath('notebook:alpha')).toBeNull()
+    expect(chunkTextPath('../etc/passwd')).toBeNull()
+    expect(chunkRecordId({ id: 'chunk:note:alpha', chunk_id: 'note:alpha' })).toBe('note:alpha')
+    expect(chunkRecordId({ id: 'chunk:source_embedding:c1' })).toBe('source_embedding:c1')
+    expect(chunkRecordId({ id: 'note:alpha' })).toBeNull()
   })
 })
 

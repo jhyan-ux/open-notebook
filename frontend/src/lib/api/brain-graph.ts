@@ -34,6 +34,25 @@ export function graphQuery(
   return Object.keys(params).length > 0 ? params : undefined
 }
 
+const CHUNK_RECORD = /^(note|source_embedding):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+
+/** Stored-embedding id for a chunk node, or null when it is not safe to request. */
+export function chunkRecordId(node: { id: string; chunk_id?: string }): string | null {
+  const explicit = (node.chunk_id || '').trim()
+  if (CHUNK_RECORD.test(explicit)) return explicit
+  if (node.id.startsWith('chunk:')) {
+    const rest = node.id.slice('chunk:'.length)
+    if (CHUNK_RECORD.test(rest)) return rest
+  }
+  return null
+}
+
+/** Path for GET /api/brain/chunk/{id}. Anything else is not requested. */
+export function chunkTextPath(chunkId: string): string | null {
+  if (!CHUNK_RECORD.test(chunkId)) return null
+  return `/brain/chunk/${encodeURIComponent(chunkId)}`
+}
+
 export function graphStatusPath(source: string, target: string): string {
   return `/brain/graph/edges/${encodeURIComponent(source)}/${encodeURIComponent(target)}/status`
 }
@@ -47,6 +66,14 @@ export const brainGraphApi = {
   setStatus: async (source: string, target: string, status: EdgeStatus) => {
     const response = await apiClient.post(graphStatusPath(source, target), { status })
     return response.data
+  },
+
+  chunkText: async (chunkId: string): Promise<string> => {
+    const path = chunkTextPath(chunkId)
+    if (!path) return ''
+    const response = await apiClient.get<{ text?: unknown }>(path)
+    const text = response.data?.text
+    return typeof text === 'string' ? text : ''
   },
 }
 

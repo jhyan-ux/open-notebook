@@ -348,6 +348,7 @@ def test_route_is_registered_and_not_auth_exempt() -> None:
     paths = {getattr(route, "path", "") for route in app.routes}
     assert "/api/brain/embeddings" in paths
     assert "/api/brain/chunks/{chunk_id:path}" in paths
+    assert "/api/brain/chunk/{chunk_id}" in paths
 
     found = False
     for middleware in app.user_middleware:
@@ -609,6 +610,31 @@ def test_chunk_text_endpoint_returns_one_passage(
     assert client.get("/api/brain/chunks/source_embedding:missing").status_code == 404
     assert client.get("/api/brain/chunks/note:bare").status_code == 404
     assert client.get("/api/brain/chunks/notebook:alpha").status_code == 404
+
+
+def test_graph_chunk_route_reads_one_stored_passage(
+    api: tuple[TestClient, list],
+) -> None:
+    client, calls = api
+    note = client.get("/api/brain/chunk/note:embedded")
+    assert note.status_code == 200
+    assert note.json()["text"] == NOTE_BODY
+    assert note.json()["chunk_id"] == "note:embedded"
+    assert note.json()["parent_id"] == "note:embedded"
+
+    source = client.get("/api/brain/chunk/source_embedding:c1")
+    assert source.status_code == 200
+    assert source.json()["text"] == CHUNK_ONE
+    assert "secret" not in source.text
+
+    before = len(calls)
+    missing = client.get("/api/brain/chunk/notebook:alpha")
+    assert missing.status_code == 404
+    traversal = client.get("/api/brain/chunk/note:..%2F..%2Fsecret")
+    assert traversal.status_code == 404
+    blank = client.get("/api/brain/chunk/note:")
+    assert blank.status_code == 404
+    assert len(calls) == before
 
 
 def test_embeddings_response_does_not_include_text(

@@ -1,7 +1,7 @@
 import type { GraphEdge, GraphNode } from '@/lib/types/brain-graph'
 
 import {
-  chunkHeading,
+  chunkMark,
   edgeColorVar,
   edgeHasArrow,
   edgeIsDashed,
@@ -183,7 +183,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: GraphScene): voi
     ctx.fill()
     ctx.stroke()
     if (scene.labelIds.has(node.id)) {
-      const title = node.kind === 'chunk' ? chunkHeading(node) : node.title || node.id
+      const title = node.kind === 'chunk' ? chunkMark(node) : node.title || node.id
       ctx.fillStyle = palette.ink
       ctx.fillText(title.slice(0, 42), point.x + radius + 4 / k, point.y)
     }

@@ -145,7 +145,7 @@ describe('GraphCanvas', () => {
     )
 
     expect(texts).toContain('Alpha')
-    expect(texts).not.toContain('Alpha · #2')
+    expect(texts).not.toContain('alpha preview')
 
     const positions = layoutNodes(nodes, [belongs], 640, 480)
     const point = positions.get(chunk.id)
@@ -163,13 +163,13 @@ describe('GraphCanvas', () => {
     Object.defineProperty(move, 'offsetY', { value: fit.k * (point?.y ?? 0) + fit.ty })
     const canvas = screen.getByTestId('graph-canvas')
     canvas.dispatchEvent(move)
-    expect(screen.getByRole('tooltip').textContent).toBe('Alpha · #2\nalpha preview')
+    expect(screen.getByRole('tooltip').textContent).toBe('Alpha\nChunk 2\nalpha preview')
 
     const click = new MouseEvent('click', { bubbles: true })
     Object.defineProperty(click, 'offsetX', { value: fit.k * (point?.x ?? 0) + fit.tx })
     Object.defineProperty(click, 'offsetY', { value: fit.k * (point?.y ?? 0) + fit.ty })
     canvas.dispatchEvent(click)
     expect(onSelectNode).toHaveBeenCalledWith(chunk)
-    expect(texts).toContain('Alpha · #2')
+    expect(texts).toContain('alpha preview')
   })
 })

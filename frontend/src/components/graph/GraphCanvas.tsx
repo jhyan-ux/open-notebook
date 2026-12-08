@@ -5,7 +5,7 @@ import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
 
 import { drawScene, readPalette } from '@/lib/graph/draw'
-import { chunkTooltip, fitTransform, layoutNodes, pickTarget } from '@/lib/graph/model'
+import { chunkTooltip, fitTransform, layoutNodes, pickTarget, showChunkLabels } from '@/lib/graph/model'
 import { forkText } from '@/lib/fork-strings'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import type { GraphEdge, GraphNode } from '@/lib/types/brain-graph'
@@ -38,6 +38,7 @@ export function GraphCanvas({
   const transformRef = useRef<ZoomTransform>(zoomIdentity)
   const paintRef = useRef<() => void>(() => {})
   const selectedChunkRef = useRef<string | null>(null)
+  const fitScaleRef = useRef(1)
   const selectedRef = useRef(selectedEdgeKey)
 
   useEffect(() => {
@@ -82,6 +83,11 @@ export function GraphCanvas({
         ) {
           labelIds.add(selectedChunkRef.current)
         }
+        if (showChunkLabels(transform.k, fitScaleRef.current)) {
+          for (const node of currentNodes) {
+            if (node.kind === 'chunk') labelIds.add(node.id)
+          }
+        }
       } else if (currentNodes.length <= 40) {
         for (const node of currentNodes) labelIds.add(node.id)
       }
@@ -122,6 +128,7 @@ export function GraphCanvas({
           return point ? [{ ...point, degree: node.degree, kind: node.kind }] : []
         })
         const fitted = fitTransform(points, width, height)
+        fitScaleRef.current = fitted.k
         transformRef.current = zoomIdentity.translate(fitted.tx, fitted.ty).scale(fitted.k)
         select(canvas).call(behavior.transform, transformRef.current)
       }
@@ -186,7 +193,11 @@ export function GraphCanvas({
           hideTip()
           return
         }
-        showTip(event, chunkTooltip(hit.node))
+        const orderLabel =
+          typeof hit.node.order === 'number' && Number.isFinite(hit.node.order)
+            ? forkText(language, 'graphChunkOrder', { order: hit.node.order })
+            : ''
+        showTip(event, chunkTooltip(hit.node, orderLabel))
         return
       }
       if (hit.edge.type === 'belongs_to') {
