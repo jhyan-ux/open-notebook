@@ -118,7 +118,7 @@ const en = {
   graphSubtitle:
     'Suggested links between notes and sources. Confirming or ignoring a link does not change the note.',
   graphSubtitleChunk:
-    'Similar chunks from different documents, each linked back to its note or source.',
+    'Lines are similarities between chunks. Hover or click a chunk to see its source document.',
   graphFilterLevel: 'Level',
   graphLevelChunk: 'Chunks',
   graphLevelDoc: 'Documents',
@@ -293,7 +293,7 @@ const zh = {
   graphNav: '知识图谱',
   graphTitle: '知识图谱',
   graphSubtitle: '笔记和来源之间的建议关联。确认或忽略只改关联状态，不改笔记内容。',
-  graphSubtitleChunk: '不同文档里相近的块，每个块连回它的笔记或来源。',
+  graphSubtitleChunk: '连线是块与块之间的相似。悬停或点击一块，可以看到它来自哪篇文档。',
   graphFilterLevel: '层级',
   graphLevelChunk: '块级',
   graphLevelDoc: '文档级',

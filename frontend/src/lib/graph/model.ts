@@ -218,6 +218,11 @@ export function nodeFillVar(node: Pick<GraphNode, 'kind' | 'notebook' | 'doc_id'
   return notebookColorVar(node.notebook || node.kind)
 }
 
+/** Stored order is zero-based. The page shows the first chunk as 1. */
+export function displayedChunkOrder(order: number): number {
+  return order + 1
+}
+
 export function chunkHeading(node: {
   id: string
   doc_title?: string

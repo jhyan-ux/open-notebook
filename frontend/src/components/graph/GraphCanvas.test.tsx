@@ -163,7 +163,7 @@ describe('GraphCanvas', () => {
     Object.defineProperty(move, 'offsetY', { value: fit.k * (point?.y ?? 0) + fit.ty })
     const canvas = screen.getByTestId('graph-canvas')
     canvas.dispatchEvent(move)
-    expect(screen.getByRole('tooltip').textContent).toBe('Alpha\nChunk 2\nalpha preview')
+    expect(screen.getByRole('tooltip').textContent).toBe('Alpha\nChunk 3\nalpha preview')
 
     const click = new MouseEvent('click', { bubbles: true })
     Object.defineProperty(click, 'offsetX', { value: fit.k * (point?.x ?? 0) + fit.tx })

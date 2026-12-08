@@ -4,6 +4,7 @@ import {
   applyEdgeStatus,
   chunkHeading,
   chunkMark,
+  displayedChunkOrder,
   chunkTooltip,
   showChunkLabels,
   similarNeighbors,
@@ -340,6 +341,8 @@ describe('drawing rules', () => {
     expect(nodeFillVar({ id: 'chunk:b', kind: 'chunk', notebook: 'Voice', doc_id: 'note:alpha' })).toBe(shared)
     expect(nodeFillVar({ id: 'note:alpha', kind: 'note', notebook: 'Site' })).toBe(notebookColorVar('Site'))
     expect(chunkHeading({ id: 'chunk:a', doc_title: 'Alpha', order: 2 })).toBe('Alpha · #2')
+    expect(displayedChunkOrder(0)).toBe(1)
+    expect(displayedChunkOrder(2)).toBe(3)
     expect(chunkTooltip({ id: 'chunk:a', doc_title: 'Alpha', text_preview: 'hello there' }, '第 2 块')).toBe(
       'Alpha\n第 2 块\nhello there',
     )

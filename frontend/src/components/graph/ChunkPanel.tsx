@@ -1,6 +1,7 @@
 'use client'
 
 import { forkText, type ForkStringKey } from '@/lib/fork-strings'
+import { displayedChunkOrder } from '@/lib/graph/model'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import type { GraphNode } from '@/lib/types/brain-graph'
 
@@ -24,7 +25,7 @@ export function ChunkPanel({ node, neighbors, text, onOpenParent }: ChunkPanelPr
   const notebook = node.notebook.trim() || label('graphNotebookUnknown')
   const orderLabel =
     typeof node.order === 'number' && Number.isFinite(node.order)
-      ? label('graphChunkOrder', { order: node.order })
+      ? label('graphChunkOrder', { order: displayedChunkOrder(node.order) })
       : ''
   const body = text.trim() || node.text_preview?.trim() || label('graphReasonEmpty')
 
@@ -55,7 +56,7 @@ export function ChunkPanel({ node, neighbors, text, onOpenParent }: ChunkPanelPr
               const neighborTitle = (item.node.doc_title || item.node.title || '').trim() || label('graphUntitled')
               const neighborOrder =
                 typeof item.node.order === 'number' && Number.isFinite(item.node.order)
-                  ? label('graphChunkOrder', { order: item.node.order })
+                  ? label('graphChunkOrder', { order: displayedChunkOrder(item.node.order) })
                   : ''
               const preview = item.node.text_preview?.trim() || label('graphReasonEmpty')
               return (

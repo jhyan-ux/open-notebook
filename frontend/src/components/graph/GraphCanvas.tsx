@@ -5,7 +5,14 @@ import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
 
 import { drawScene, readPalette } from '@/lib/graph/draw'
-import { chunkTooltip, fitTransform, layoutNodes, pickTarget, showChunkLabels } from '@/lib/graph/model'
+import {
+  chunkTooltip,
+  displayedChunkOrder,
+  fitTransform,
+  layoutNodes,
+  pickTarget,
+  showChunkLabels,
+} from '@/lib/graph/model'
 import { forkText } from '@/lib/fork-strings'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import type { GraphEdge, GraphNode } from '@/lib/types/brain-graph'
@@ -195,7 +202,7 @@ export function GraphCanvas({
         }
         const orderLabel =
           typeof hit.node.order === 'number' && Number.isFinite(hit.node.order)
-            ? forkText(language, 'graphChunkOrder', { order: hit.node.order })
+            ? forkText(language, 'graphChunkOrder', { order: displayedChunkOrder(hit.node.order) })
             : ''
         showTip(event, chunkTooltip(hit.node, orderLabel))
         return
