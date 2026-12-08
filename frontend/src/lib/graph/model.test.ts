@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest'
 import {
   applyEdgeStatus,
   chunkHeading,
+  chunkMark,
+  displayedChunkOrder,
+  chunkTooltip,
+  showChunkLabels,
+  similarNeighbors,
   edgeColorVar,
   edgeHasArrow,
   edgeIsDashed,
@@ -245,7 +250,8 @@ describe('filterGraph', () => {
       pendingOnly: true,
       level: 'chunk',
     })
-    expect(chunkLevel.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to', 'similar'])
+    expect(chunkLevel.nodes.map((node) => node.kind)).toEqual(['chunk', 'chunk'])
+    expect(chunkLevel.edges.map((edge) => edge.type)).toEqual(['similar'])
 
     const chunkScore = filterGraph(parsed, {
       notebooks: [],
@@ -254,7 +260,43 @@ describe('filterGraph', () => {
       pendingOnly: false,
       level: 'chunk',
     })
-    expect(chunkScore.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to'])
+    expect(chunkScore.nodes).toHaveLength(2)
+    expect(chunkScore.edges).toEqual([])
+
+    const chunkSite = filterGraph(parsed, {
+      notebooks: ['Site'],
+      kinds: allKinds,
+      minScore: 0,
+      pendingOnly: false,
+      level: 'chunk',
+    })
+    expect(chunkSite.nodes.map((node) => node.id)).toEqual(['chunk:note:alpha'])
+    expect(chunkSite.edges).toEqual([])
+
+    const lonely = filterGraph(
+      {
+        ...parsed,
+        nodes: [
+          ...parsed.nodes,
+          {
+            id: 'chunk:note:lonely',
+            kind: 'chunk',
+            title: '',
+            notebook: 'Site',
+            degree: 0,
+            updated: '',
+            doc_id: 'note:lonely',
+            doc_kind: 'note',
+          },
+        ],
+      },
+      { notebooks: [], kinds: allKinds, minScore: 0, pendingOnly: false, level: 'chunk' },
+    )
+    expect(lonely.nodes.map((node) => node.id)).toContain('chunk:note:lonely')
+    expect(lonely.edges.map((edge) => edge.type)).toEqual(['similar'])
+    expect(similarNeighbors('chunk:note:alpha', parsed.nodes, parsed.edges).map((item) => item.node.id)).toEqual([
+      'chunk:source_embedding:c1',
+    ])
 
     const pending = filterGraph(parsed, {
       notebooks: [],
@@ -299,6 +341,16 @@ describe('drawing rules', () => {
     expect(nodeFillVar({ id: 'chunk:b', kind: 'chunk', notebook: 'Voice', doc_id: 'note:alpha' })).toBe(shared)
     expect(nodeFillVar({ id: 'note:alpha', kind: 'note', notebook: 'Site' })).toBe(notebookColorVar('Site'))
     expect(chunkHeading({ id: 'chunk:a', doc_title: 'Alpha', order: 2 })).toBe('Alpha · #2')
+    expect(displayedChunkOrder(0)).toBe(1)
+    expect(displayedChunkOrder(2)).toBe(3)
+    expect(chunkTooltip({ id: 'chunk:a', doc_title: 'Alpha', text_preview: 'hello there' }, '第 2 块')).toBe(
+      'Alpha\n第 2 块\nhello there',
+    )
+    expect(chunkMark({ id: 'chunk:a', text_preview: '一二三四五六七八九十一二三四五六七八九十一' })).toHaveLength(20)
+    expect(showChunkLabels(1, 1)).toBe(false)
+    expect(showChunkLabels(1.3, 1)).toBe(true)
+    expect(showChunkLabels(2, 2)).toBe(false)
+    expect(showChunkLabels(2.6, 2)).toBe(true)
     expect(edgeWidth(1)).toBeGreaterThan(edgeWidth(0))
     expect(edgeIsDashed('suggested')).toBe(true)
     expect(edgeIsDashed('accepted')).toBe(false)

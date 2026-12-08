@@ -3,18 +3,19 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 
+import { ChunkPanel } from '@/components/graph/ChunkPanel'
 import { EdgePanel } from '@/components/graph/EdgePanel'
 import { GraphCanvas } from '@/components/graph/GraphCanvas'
 import { GraphFilters } from '@/components/graph/GraphFilters'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { formatShanghai } from '@/components/sync/format'
-import { graphAvailability, graphErrorMessage } from '@/lib/api/brain-graph'
+import { chunkRecordId, graphAvailability, graphErrorMessage } from '@/lib/api/brain-graph'
 import { forkText, type ForkStringKey } from '@/lib/fork-strings'
-import { edgeKey, filterGraph, modalForNode, notebookNames } from '@/lib/graph/model'
-import { useGraph, useSetEdgeStatus } from '@/lib/hooks/use-brain-graph'
+import { edgeKey, filterGraph, modalForNode, notebookNames, similarNeighbors } from '@/lib/graph/model'
+import { useChunkText, useGraph, useSetEdgeStatus } from '@/lib/hooks/use-brain-graph'
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { useTranslation } from '@/lib/hooks/use-translation'
-import { EDGE_KINDS, type EdgeStatus, type GraphLevel } from '@/lib/types/brain-graph'
+import { EDGE_KINDS, type EdgeStatus, type GraphLevel, type GraphNode } from '@/lib/types/brain-graph'
 
 const AVAILABILITY_COPY: Record<
   NonNullable<ReturnType<typeof graphAvailability>>,
@@ -38,6 +39,7 @@ export function GraphHome() {
   const [minScore, setMinScore] = useState(0)
   const [pendingOnly, setPendingOnly] = useState(false)
   const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null)
+  const [selectedChunkId, setSelectedChunkId] = useState<string | null>(null)
 
   const data = graph.data
   const unavailable = graphAvailability(graph.error)
@@ -50,10 +52,24 @@ export function GraphHome() {
   )
   const selected = visible.edges.find((edge) => edgeKey(edge) === selectedEdgeKey) ?? null
   const byId = useMemo(() => new Map((data?.nodes ?? []).map((node) => [node.id, node])), [data])
+  const selectedChunk = visible.nodes.find((node) => node.id === selectedChunkId && node.kind === 'chunk')
+  const chunkRecord = selectedChunk ? chunkRecordId(selectedChunk) : null
+  const chunkText = useChunkText(chunkRecord)
+  const neighbors = selectedChunk ? similarNeighbors(selectedChunk.id, visible.nodes, visible.edges) : []
   const empty = Boolean(data && data.nodes.length === 0 && data.edges.length === 0)
   const filteredEmpty = Boolean(data && !empty && visible.nodes.length === 0 && visible.edges.length === 0)
 
-  const openNode = (node: { id: string; kind: string }) => {
+  const openNode = (node: GraphNode) => {
+    if (node.kind === 'chunk') {
+      setSelectedChunkId(node.id)
+      setSelectedEdgeKey(null)
+      return
+    }
+    const modal = modalForNode(node)
+    if (modal) openModal(modal.type, modal.id)
+  }
+
+  const openChunkParent = (node: GraphNode) => {
     const modal = modalForNode(node)
     if (modal) openModal(modal.type, modal.id)
   }
@@ -120,6 +136,7 @@ export function GraphHome() {
                 onLevel={(next) => {
                   setLevel(next)
                   setSelectedEdgeKey(null)
+                  setSelectedChunkId(null)
                 }}
               />
               <p className="text-xs text-muted-foreground" data-testid="graph-summary">
@@ -135,16 +152,12 @@ export function GraphHome() {
               {level === 'chunk' ? (
                 <ul className="space-y-1 text-xs text-muted-foreground">
                   <li className="flex items-center gap-2">
-                    <span className="inline-block size-1.5 rounded-full bg-chart-3" />
+                    <span className="inline-block size-2.5 rounded-full bg-chart-3" />
                     {text('graphLegendChunk')}
                   </li>
                   <li className="flex items-center gap-2">
-                    <span className="inline-block size-2.5 rounded-full border-2 border-gold bg-chart-1" />
-                    {text('graphLegendAnchor')}
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <span className="inline-block w-6 border-t border-foreground" />
-                    {text('graphLegendBelongs')}
+                    <span className="inline-block w-6 border-t-2 border-foreground" />
+                    {text('graphLegendSimilar')}
                   </li>
                 </ul>
               ) : (
@@ -171,6 +184,14 @@ export function GraphHome() {
                   </li>
                 </ul>
               )}
+              {selectedChunk ? (
+                <ChunkPanel
+                  node={selectedChunk}
+                  neighbors={neighbors}
+                  text={chunkText.data ?? ''}
+                  onOpenParent={() => openChunkParent(selectedChunk)}
+                />
+              ) : null}
               {selected ? (
                 <EdgePanel
                   edge={selected}
@@ -199,6 +220,7 @@ export function GraphHome() {
                     onSelectNode={openNode}
                     onSelectEdge={(edge) => {
                       if (edge.type === 'belongs_to') return
+                      setSelectedChunkId(null)
                       setSelectedEdgeKey(edgeKey(edge))
                     }}
                   />

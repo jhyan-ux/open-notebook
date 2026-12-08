@@ -5,6 +5,9 @@ It does not call an embedding model and it does not average chunks. Note
 text, source text, and chunk text are not part of that response.
 
 ``GET /api/brain/chunks/{chunk_id}`` returns the text of one chunk.
+``GET /api/brain/chunk/{chunk_id}`` is the same read, limited to a
+``note`` or ``source_embedding`` id. The graph page uses it so a chunk
+node can show its stored text without putting that text on the graph.
 
 Membership follows ``Notebook.get_notes`` and ``Notebook.get_sources``:
 notes are linked by the ``artifact`` edge (``in`` is the note, ``out`` is
@@ -35,6 +38,7 @@ import asyncio
 import base64
 import hashlib
 import math
+import re
 import textwrap
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -55,6 +59,9 @@ from open_notebook.exceptions import (
 from open_notebook.utils.front_matter import split_leading_front_matter
 
 router = APIRouter(prefix="/brain")
+
+# The graph page asks for one chunk by the id stored on the embedding row.
+_CHUNK_ID = re.compile(r"^(note|source_embedding):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 200
@@ -862,6 +869,21 @@ async def get_stored_embeddings(
 @router.get("/chunks/{chunk_id:path}", response_model=BrainChunkText)
 async def get_chunk_text(chunk_id: str) -> BrainChunkText:
     """Return the stored text of one note or source chunk."""
+    try:
+        return await read_chunk(chunk_id)
+    except HTTPException:
+        raise
+    except OpenNotebookError:
+        raise
+    except Exception as exc:
+        _fail(exc)
+
+
+@router.get("/chunk/{chunk_id}", response_model=BrainChunkText)
+async def get_graph_chunk_text(chunk_id: str) -> BrainChunkText:
+    """Return one chunk's stored text. The id must be a note or source embedding."""
+    if _CHUNK_ID.fullmatch(chunk_id) is None:
+        raise NotFoundError("Chunk not found")
     try:
         return await read_chunk(chunk_id)
     except HTTPException:
