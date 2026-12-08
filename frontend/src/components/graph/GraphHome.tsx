@@ -14,7 +14,7 @@ import { edgeKey, filterGraph, modalForNode, notebookNames } from '@/lib/graph/m
 import { useGraph, useSetEdgeStatus } from '@/lib/hooks/use-brain-graph'
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { useTranslation } from '@/lib/hooks/use-translation'
-import { EDGE_KINDS, type EdgeStatus } from '@/lib/types/brain-graph'
+import { EDGE_KINDS, type EdgeStatus, type GraphLevel } from '@/lib/types/brain-graph'
 
 const AVAILABILITY_COPY: Record<
   NonNullable<ReturnType<typeof graphAvailability>>,
@@ -30,7 +30,8 @@ export function GraphHome() {
   const text = (key: ForkStringKey, vars?: Record<string, string | number>) =>
     forkText(language, key, vars)
   const { openModal } = useModalManager()
-  const graph = useGraph()
+  const [level, setLevel] = useState<GraphLevel>('chunk')
+  const graph = useGraph(level)
   const setStatus = useSetEdgeStatus()
   const [notebooks, setNotebooks] = useState<string[]>([])
   const [kinds, setKinds] = useState<string[]>([...EDGE_KINDS])
@@ -43,9 +44,9 @@ export function GraphHome() {
   const visible = useMemo(
     () =>
       data
-        ? filterGraph(data, { notebooks, kinds, minScore, pendingOnly })
+        ? filterGraph(data, { notebooks, kinds, minScore, pendingOnly, level })
         : { nodes: [], edges: [] },
-    [data, notebooks, kinds, minScore, pendingOnly],
+    [data, notebooks, kinds, minScore, pendingOnly, level],
   )
   const selected = visible.edges.find((edge) => edgeKey(edge) === selectedEdgeKey) ?? null
   const byId = useMemo(() => new Map((data?.nodes ?? []).map((node) => [node.id, node])), [data])
@@ -58,7 +59,7 @@ export function GraphHome() {
   }
 
   const writeStatus = (status: EdgeStatus) => {
-    if (!selected) return
+    if (!selected || selected.type === 'similar' || selected.type === 'belongs_to') return
     setStatus.mutate({
       source: selected.source,
       target: selected.target,
@@ -71,7 +72,9 @@ export function GraphHome() {
     <div className="flex h-full min-h-0 flex-col gap-4 px-6 py-6">
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-bold tracking-tight">{text('graphTitle')}</h1>
-        <p className="text-muted-foreground">{text('graphSubtitle')}</p>
+        <p className="text-muted-foreground">
+          {text(level === 'chunk' ? 'graphSubtitleChunk' : 'graphSubtitle')}
+        </p>
       </header>
 
       {graph.isLoading && !data ? (
@@ -109,10 +112,15 @@ export function GraphHome() {
                 kinds={kinds}
                 minScore={minScore}
                 pendingOnly={pendingOnly}
+                level={level}
                 onNotebooks={setNotebooks}
                 onKinds={setKinds}
                 onMinScore={setMinScore}
                 onPendingOnly={setPendingOnly}
+                onLevel={(next) => {
+                  setLevel(next)
+                  setSelectedEdgeKey(null)
+                }}
               />
               <p className="text-xs text-muted-foreground" data-testid="graph-summary">
                 {text('graphSummary', { nodes: visible.nodes.length, edges: visible.edges.length })}
@@ -124,28 +132,45 @@ export function GraphHome() {
                   {text('timeZone')} {formatShanghai(data.generated_at, language)}
                 </p>
               ) : null}
-              <ul className="space-y-1 text-xs text-muted-foreground">
-                <li className="flex items-center gap-2">
-                  <span className="inline-block size-2.5 rounded-full border-2 border-gold bg-chart-1" />
-                  {text('graphLegendNote')}
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className="inline-block size-2.5 border-2 border-teal bg-chart-2" />
-                  {text('graphLegendSource')}
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className="inline-block w-6 border-t border-dashed border-foreground" />
-                  {text('graphLegendDashed')}
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className="inline-block w-6 border-t-2 border-destructive" />
-                  {text('graphLegendContradicts')}
-                </li>
-                <li className="flex items-center gap-2 text-violet-hue">
-                  <span aria-hidden="true">→</span>
-                  {text('graphLegendExtends')}
-                </li>
-              </ul>
+              {level === 'chunk' ? (
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block size-1.5 rounded-full bg-chart-3" />
+                    {text('graphLegendChunk')}
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block size-2.5 rounded-full border-2 border-gold bg-chart-1" />
+                    {text('graphLegendAnchor')}
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block w-6 border-t border-foreground" />
+                    {text('graphLegendBelongs')}
+                  </li>
+                </ul>
+              ) : (
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block size-2.5 rounded-full border-2 border-gold bg-chart-1" />
+                    {text('graphLegendNote')}
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block size-2.5 border-2 border-teal bg-chart-2" />
+                    {text('graphLegendSource')}
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block w-6 border-t border-dashed border-foreground" />
+                    {text('graphLegendDashed')}
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <span className="inline-block w-6 border-t-2 border-destructive" />
+                    {text('graphLegendContradicts')}
+                  </li>
+                  <li className="flex items-center gap-2 text-violet-hue">
+                    <span aria-hidden="true">→</span>
+                    {text('graphLegendExtends')}
+                  </li>
+                </ul>
+              )}
               {selected ? (
                 <EdgePanel
                   edge={selected}
@@ -172,7 +197,10 @@ export function GraphHome() {
                     edges={visible.edges}
                     selectedEdgeKey={selected ? edgeKey(selected) : null}
                     onSelectNode={openNode}
-                    onSelectEdge={(edge) => setSelectedEdgeKey(edgeKey(edge))}
+                    onSelectEdge={(edge) => {
+                      if (edge.type === 'belongs_to') return
+                      setSelectedEdgeKey(edgeKey(edge))
+                    }}
                   />
                   <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-muted-foreground">
                     {text('graphZoomHint')}

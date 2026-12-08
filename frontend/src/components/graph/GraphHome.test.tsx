@@ -16,6 +16,7 @@ const harness = vi.hoisted(() => ({
     error: null as unknown,
   },
   mutation: { isPending: false },
+  level: undefined as string | undefined,
 }))
 
 vi.mock('@/lib/hooks/use-modal-manager', () => ({
@@ -29,7 +30,10 @@ vi.mock('@/lib/hooks/use-modal-manager', () => ({
 }))
 
 vi.mock('@/lib/hooks/use-brain-graph', () => ({
-  useGraph: () => harness.graph,
+  useGraph: (level?: string) => {
+    harness.level = level
+    return harness.graph
+  },
   useSetEdgeStatus: () => ({
     mutate: harness.mutate,
     isPending: harness.mutation.isPending,
@@ -104,6 +108,7 @@ describe('GraphHome', () => {
     harness.graph.isError = false
     harness.graph.error = null
     harness.mutation.isPending = false
+    harness.level = undefined
   })
 
   it('draws the visible links and opens a note or source without leaving the page', () => {
@@ -122,6 +127,7 @@ describe('GraphHome', () => {
 
   it('filters by notebook, score, type, and suggestions waiting for review', () => {
     render(<GraphHome />)
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Only suggestions' }))
     expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 3 · Links 2')
@@ -192,6 +198,124 @@ describe('GraphHome', () => {
     harness.graph.error = httpError(503, { code: 'graph_not_configured', detail: 'Graph service is not configured.' })
     render(<GraphHome />)
     expect(screen.getByText('Graph service is not configured')).toBeInTheDocument()
+  })
+
+  it('defaults to chunks and opens a chunk parent without confirming a similarity', () => {
+    const chunkGraph: GraphPayload = {
+      nodes: [
+        {
+          id: 'chunk:note:alpha',
+          kind: 'chunk',
+          title: 'chunk-alpha',
+          notebook: 'Site',
+          degree: 1,
+          updated: '',
+          doc_id: 'note:alpha',
+          doc_kind: 'note',
+          doc_title: 'Alpha',
+          order: 2,
+          text_preview: 'alpha preview',
+        },
+        {
+          id: 'chunk:source_embedding:c1',
+          kind: 'chunk',
+          title: 'chunk-clip',
+          notebook: 'Voice',
+          degree: 1,
+          updated: '',
+          doc_id: 'source:beta',
+          doc_kind: 'source',
+          doc_title: 'Clip',
+          order: 0,
+          text_preview: 'clip preview',
+        },
+        { id: 'note:alpha', kind: 'note', title: 'Alpha', notebook: 'Site', degree: 1, updated: '' },
+        { id: 'source:beta', kind: 'source', title: 'Clip', notebook: 'Voice', degree: 1, updated: '' },
+      ],
+      edges: [
+        {
+          source: 'chunk:note:alpha',
+          target: 'note:alpha',
+          kind: 'belongs_to',
+          type: 'belongs_to',
+          score: 0,
+          reason: 'belongs',
+          status: 'suggested',
+        },
+        {
+          source: 'chunk:source_embedding:c1',
+          target: 'source:beta',
+          kind: 'belongs_to',
+          type: 'belongs_to',
+          score: 0,
+          reason: 'belongs home',
+          status: 'suggested',
+        },
+        {
+          source: 'chunk:note:alpha',
+          target: 'chunk:source_embedding:c1',
+          kind: 'related',
+          type: 'similar',
+          score: 0.8,
+          reason: 'similar pair',
+          status: 'suggested',
+          source_doc: 'note:alpha',
+          target_doc: 'source:beta',
+        },
+      ],
+      generated_at: '',
+      stale: false,
+    }
+    harness.graph.data = chunkGraph
+    render(<GraphHome />)
+    expect(harness.level).toBe('chunk')
+    expect(screen.getByRole('radio', { name: 'Chunks' })).toBeChecked()
+    expect(screen.getByText('Small circles are chunks. Color is the document.')).toBeInTheDocument()
+    expect(screen.queryByText('Link types')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Contradicts' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Extends' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Only suggestions' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'belongs' }))
+    expect(screen.queryByTestId('graph-edge-panel')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'similar pair' }))
+    const panel = screen.getByTestId('graph-edge-panel')
+    expect(panel).toHaveTextContent('Alpha · #2')
+    expect(panel).toHaveTextContent('alpha preview')
+    expect(panel).toHaveTextContent('Clip · #0')
+    expect(panel).toHaveTextContent('clip preview')
+    expect(panel).toHaveTextContent('0.80')
+    expect(screen.queryByTestId('graph-confirm')).not.toBeInTheDocument()
+    expect(harness.mutate).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'canvas chunk-alpha' }))
+    fireEvent.click(screen.getByRole('button', { name: 'canvas chunk-clip' }))
+    expect(harness.openModal).toHaveBeenNthCalledWith(1, 'note', 'note:alpha')
+    expect(harness.openModal).toHaveBeenNthCalledWith(2, 'source', 'source:beta')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
+    expect(screen.getByRole('checkbox', { name: 'Related' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Contradicts' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Extends' })).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Related' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only suggestions' }))
+    expect(screen.queryByText('similar pair')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Chunks' }))
+    expect(screen.queryByText('Link types')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: 'Only suggestions' })).not.toBeInTheDocument()
+    expect(screen.getByText('similar pair')).toBeInTheDocument()
+    expect(screen.getByTestId('graph-summary')).toHaveTextContent('Nodes 4 · Links 3')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Documents' }))
+    expect(harness.level).toBe('doc')
+    expect(screen.getByRole('checkbox', { name: 'Related' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Contradicts' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Extends' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Only suggestions' })).toBeChecked()
+    expect(screen.queryByText('similar pair')).not.toBeInTheDocument()
+    expect(screen.getByText('Circles are notes. Color is the notebook.')).toBeInTheDocument()
   })
 
   it('shows the loading line', () => {

@@ -1,9 +1,11 @@
 'use client'
 
 import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { forkText, type ForkStringKey } from '@/lib/fork-strings'
 import { useTranslation } from '@/lib/hooks/use-translation'
-import { EDGE_KINDS } from '@/lib/types/brain-graph'
+import { EDGE_KINDS, type GraphLevel } from '@/lib/types/brain-graph'
 
 const KIND_LABEL: Record<(typeof EDGE_KINDS)[number], ForkStringKey> = {
   related: 'graphKindRelated',
@@ -11,16 +13,23 @@ const KIND_LABEL: Record<(typeof EDGE_KINDS)[number], ForkStringKey> = {
   extends: 'graphKindExtends',
 }
 
+const LEVELS: Array<{ value: GraphLevel; label: ForkStringKey }> = [
+  { value: 'chunk', label: 'graphLevelChunk' },
+  { value: 'doc', label: 'graphLevelDoc' },
+]
+
 interface GraphFiltersProps {
   notebookOptions: string[]
   notebooks: string[]
   kinds: string[]
   minScore: number
   pendingOnly: boolean
+  level: GraphLevel
   onNotebooks: (notebooks: string[]) => void
   onKinds: (kinds: string[]) => void
   onMinScore: (score: number) => void
   onPendingOnly: (pendingOnly: boolean) => void
+  onLevel: (level: GraphLevel) => void
 }
 
 function toggle(values: string[], value: string, checked: boolean): string[] {
@@ -34,16 +43,39 @@ export function GraphFilters({
   kinds,
   minScore,
   pendingOnly,
+  level,
   onNotebooks,
   onKinds,
   onMinScore,
   onPendingOnly,
+  onLevel,
 }: GraphFiltersProps) {
   const { language } = useTranslation()
   const text = (key: ForkStringKey) => forkText(language, key)
+  const chunkLevel = level === 'chunk'
 
   return (
     <div className="space-y-4">
+      <fieldset className="space-y-2" data-testid="graph-level">
+        <legend className="text-sm font-medium text-foreground">{text('graphFilterLevel')}</legend>
+        <RadioGroup
+          value={level}
+          onValueChange={(value) => {
+            if (value === 'doc' || value === 'chunk') onLevel(value)
+          }}
+          className="gap-2"
+        >
+          {LEVELS.map((item) => (
+            <div key={item.value} className="flex items-center gap-2">
+              <RadioGroupItem value={item.value} id={`graph-level-${item.value}`} />
+              <Label htmlFor={`graph-level-${item.value}`} className="font-normal">
+                {text(item.label)}
+              </Label>
+            </div>
+          ))}
+        </RadioGroup>
+      </fieldset>
+
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium text-foreground">{text('graphFilterNotebooks')}</legend>
         <p className="text-xs text-muted-foreground">{text('graphFilterNotebooksHint')}</p>
@@ -66,19 +98,21 @@ export function GraphFilters({
         )}
       </fieldset>
 
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-medium text-foreground">{text('graphFilterKinds')}</legend>
-        {EDGE_KINDS.map((kind) => (
-          <label key={kind} className="flex items-center gap-2 text-sm text-foreground">
-            <Checkbox
-              checked={kinds.includes(kind)}
-              onCheckedChange={(value) => onKinds(toggle(kinds, kind, value === true))}
-              aria-label={text(KIND_LABEL[kind])}
-            />
-            <span>{text(KIND_LABEL[kind])}</span>
-          </label>
-        ))}
-      </fieldset>
+      {chunkLevel ? null : (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-foreground">{text('graphFilterKinds')}</legend>
+          {EDGE_KINDS.map((kind) => (
+            <label key={kind} className="flex items-center gap-2 text-sm text-foreground">
+              <Checkbox
+                checked={kinds.includes(kind)}
+                onCheckedChange={(value) => onKinds(toggle(kinds, kind, value === true))}
+                aria-label={text(KIND_LABEL[kind])}
+              />
+              <span>{text(KIND_LABEL[kind])}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
 
       <label className="block space-y-1 text-sm text-foreground">
         <span className="flex items-center justify-between gap-3">
@@ -101,14 +135,16 @@ export function GraphFilters({
         />
       </label>
 
-      <label className="flex items-center gap-2 text-sm text-foreground">
-        <Checkbox
-          checked={pendingOnly}
-          onCheckedChange={(value) => onPendingOnly(value === true)}
-          aria-label={text('graphFilterPending')}
-        />
-        <span>{text('graphFilterPending')}</span>
-      </label>
+      {chunkLevel ? null : (
+        <label className="flex items-center gap-2 text-sm text-foreground">
+          <Checkbox
+            checked={pendingOnly}
+            onCheckedChange={(value) => onPendingOnly(value === true)}
+            aria-label={text('graphFilterPending')}
+          />
+          <span>{text('graphFilterPending')}</span>
+        </label>
+      )}
     </div>
   )
 }

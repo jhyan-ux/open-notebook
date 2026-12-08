@@ -5,7 +5,7 @@ import { select } from 'd3-selection'
 import { zoom, zoomIdentity, type ZoomTransform } from 'd3-zoom'
 
 import { drawScene, readPalette } from '@/lib/graph/draw'
-import { fitTransform, layoutNodes, pickTarget } from '@/lib/graph/model'
+import { chunkTooltip, fitTransform, layoutNodes, pickTarget } from '@/lib/graph/model'
 import { forkText } from '@/lib/fork-strings'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import type { GraphEdge, GraphNode } from '@/lib/types/brain-graph'
@@ -33,11 +33,12 @@ export function GraphCanvas({
   const { language } = useTranslation()
   const nodesRef = useRef(nodes)
   const edgesRef = useRef(edges)
-  const selectedRef = useRef(selectedEdgeKey)
   const handlers = useRef({ onSelectNode, onSelectEdge })
   const positionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
   const transformRef = useRef<ZoomTransform>(zoomIdentity)
   const paintRef = useRef<() => void>(() => {})
+  const selectedChunkRef = useRef<string | null>(null)
+  const selectedRef = useRef(selectedEdgeKey)
 
   useEffect(() => {
     nodesRef.current = nodes
@@ -70,7 +71,18 @@ export function GraphCanvas({
       const transform = transformRef.current
       const currentNodes = nodesRef.current
       const labelIds = new Set<string>()
-      if (currentNodes.length <= 40) {
+      const chunkLevel = currentNodes.some((node) => node.kind === 'chunk')
+      if (chunkLevel) {
+        for (const node of currentNodes) {
+          if (node.kind !== 'chunk') labelIds.add(node.id)
+        }
+        if (
+          selectedChunkRef.current &&
+          currentNodes.some((node) => node.id === selectedChunkRef.current)
+        ) {
+          labelIds.add(selectedChunkRef.current)
+        }
+      } else if (currentNodes.length <= 40) {
         for (const node of currentNodes) labelIds.add(node.id)
       }
       drawScene(context, {
@@ -107,7 +119,7 @@ export function GraphCanvas({
       if (fit) {
         const points = nodesRef.current.flatMap((node) => {
           const point = positionsRef.current.get(node.id)
-          return point ? [{ ...point, degree: node.degree }] : []
+          return point ? [{ ...point, degree: node.degree, kind: node.kind }] : []
         })
         const fitted = fitTransform(points, width, height)
         transformRef.current = zoomIdentity.translate(fitted.tx, fitted.ty).scale(fitted.k)
@@ -139,27 +151,54 @@ export function GraphCanvas({
       tip.textContent = ''
     }
 
+    const showTip = (event: PointerEvent, content: string) => {
+      const tip = tipRef.current
+      if (!tip) return
+      tip.textContent = content
+      tip.hidden = false
+      tip.style.left = `${event.clientX + 12}px`
+      tip.style.top = `${event.clientY + 12}px`
+    }
+
     const onClick = (event: MouseEvent) => {
       const point = graphPoint(event)
       const hit = pickTarget(placed(), edgesRef.current, point.x, point.y)
       if (!hit) return
-      if (hit.type === 'node') handlers.current.onSelectNode(hit.node)
-      else handlers.current.onSelectEdge(hit.edge)
+      if (hit.type === 'node') {
+        selectedChunkRef.current = hit.node.kind === 'chunk' ? hit.node.id : null
+        paint()
+        handlers.current.onSelectNode(hit.node)
+        return
+      }
+      if (hit.edge.type === 'belongs_to') return
+      handlers.current.onSelectEdge(hit.edge)
     }
 
     const onMove = (event: PointerEvent) => {
-      const tip = tipRef.current
       const point = graphPoint(event)
       const hit = pickTarget(placed(), edgesRef.current, point.x, point.y)
-      if (!tip || !hit || hit.type !== 'edge') {
+      if (!hit) {
+        hideTip()
+        return
+      }
+      if (hit.type === 'node') {
+        if (hit.node.kind !== 'chunk') {
+          hideTip()
+          return
+        }
+        showTip(event, chunkTooltip(hit.node))
+        return
+      }
+      if (hit.edge.type === 'belongs_to') {
         hideTip()
         return
       }
       const reason = hit.edge.reason.trim()
-      tip.textContent = reason || forkText(language, 'graphReasonEmpty')
-      tip.hidden = false
-      tip.style.left = `${event.clientX + 12}px`
-      tip.style.top = `${event.clientY + 12}px`
+      const fallback =
+        hit.edge.type === 'similar'
+          ? `${forkText(language, 'graphScore')} ${hit.edge.score.toFixed(2)}`
+          : forkText(language, 'graphReasonEmpty')
+      showTip(event, reason || fallback)
     }
 
     canvas.addEventListener('click', onClick)
@@ -193,6 +232,7 @@ export function GraphCanvas({
   }, [nodes, edges, language])
 
   useEffect(() => {
+    selectedRef.current = selectedEdgeKey
     paintRef.current()
   }, [selectedEdgeKey])
 
@@ -209,7 +249,7 @@ export function GraphCanvas({
         ref={tipRef}
         role="tooltip"
         hidden
-        className="pointer-events-none fixed z-50 max-w-xs rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-pop"
+        className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-pop"
       />
     </>
   )

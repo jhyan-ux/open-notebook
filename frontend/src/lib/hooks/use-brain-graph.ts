@@ -5,17 +5,17 @@ import { applyEdgeStatus } from '@/lib/graph/model'
 import { forkText } from '@/lib/fork-strings'
 import { useToast } from '@/lib/hooks/use-toast'
 import { useTranslation } from '@/lib/hooks/use-translation'
-import type { EdgeStatus, GraphPayload } from '@/lib/types/brain-graph'
+import type { EdgeStatus, GraphLevel, GraphPayload } from '@/lib/types/brain-graph'
 
 export const BRAIN_GRAPH_KEYS = {
   all: ['brain-graph'] as const,
   graph: ['brain-graph', 'snapshot'] as const,
 }
 
-export function useGraph() {
+export function useGraph(level: GraphLevel = 'chunk') {
   return useQuery({
-    queryKey: BRAIN_GRAPH_KEYS.graph,
-    queryFn: () => brainGraphApi.graph(),
+    queryKey: [...BRAIN_GRAPH_KEYS.graph, level],
+    queryFn: () => brainGraphApi.graph({ level }),
     retry: false,
     staleTime: 15_000,
   })
@@ -30,7 +30,7 @@ export function useSetEdgeStatus() {
     mutationFn: (input: { source: string; target: string; kind: string; status: EdgeStatus }) =>
       brainGraphApi.setStatus(input.source, input.target, input.status),
     onSuccess: async (_data, input) => {
-      queryClient.setQueryData<GraphPayload>(BRAIN_GRAPH_KEYS.graph, (current) =>
+      queryClient.setQueriesData<GraphPayload>({ queryKey: BRAIN_GRAPH_KEYS.graph }, (current) =>
         current
           ? applyEdgeStatus(current, input.source, input.target, input.kind, input.status)
           : current,

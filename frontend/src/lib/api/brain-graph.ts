@@ -2,13 +2,14 @@ import { isAxiosError } from 'axios'
 
 import apiClient from '@/lib/api/client'
 import { parseGraph } from '@/lib/graph/model'
-import type { EdgeStatus, GraphAvailability, GraphPayload } from '@/lib/types/brain-graph'
+import type { EdgeStatus, GraphAvailability, GraphLevel, GraphPayload } from '@/lib/types/brain-graph'
 import { EDGE_KINDS } from '@/lib/types/brain-graph'
 
 export interface GraphQuery {
   minScore?: number
   kinds?: string[]
   notebooks?: string[]
+  level?: GraphLevel
 }
 
 /** Query string for GET /api/brain/graph. Unknown keys are never added. */
@@ -29,6 +30,7 @@ export function graphQuery(
   }
   const notebooks = (filters.notebooks ?? []).map((name) => name.trim()).filter(Boolean)
   if (notebooks.length > 0) params.notebook = notebooks
+  if (filters.level === 'doc' || filters.level === 'chunk') params.level = filters.level
   return Object.keys(params).length > 0 ? params : undefined
 }
 

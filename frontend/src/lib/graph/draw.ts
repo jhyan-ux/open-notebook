@@ -1,14 +1,15 @@
 import type { GraphEdge, GraphNode } from '@/lib/types/brain-graph'
 
 import {
+  chunkHeading,
   edgeColorVar,
   edgeHasArrow,
   edgeIsDashed,
   edgeKey,
   edgeWidth,
   kindRingVar,
+  nodeFillVar,
   nodeRadius,
-  notebookColorVar,
 } from './model'
 
 export interface Palette {
@@ -117,6 +118,7 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: GraphScene): voi
   ctx.textBaseline = 'middle'
 
   const placed = scene.positions
+  const chunkLevel = scene.nodes.some((node) => node.kind === 'chunk')
   for (const edge of scene.edges) {
     const source = placed.get(edge.source)
     const target = placed.get(edge.target)
@@ -128,15 +130,17 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: GraphScene): voi
       target.y,
       source.x,
       source.y,
-      nodeRadius(sourceNode?.degree ?? 0) + 2,
+      nodeRadius(sourceNode?.degree ?? 0, sourceNode?.kind) + 2,
     )
     const end = shorten(
       source.x,
       source.y,
       target.x,
       target.y,
-      nodeRadius(targetNode?.degree ?? 0) + (edgeHasArrow(edge.kind) ? 3 : 2),
+      nodeRadius(targetNode?.degree ?? 0, targetNode?.kind) + (edgeHasArrow(edge.kind) ? 3 : 2),
     )
+    const structural = edge.type === 'belongs_to'
+    const plain = structural || edge.type === 'similar' || !edgeIsDashed(edge.status)
     ctx.save()
     ctx.beginPath()
     ctx.moveTo(start.x, start.y)
@@ -154,9 +158,10 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: GraphScene): voi
         end.y - size * Math.sin(angle + Math.PI / 7),
       )
     }
-    ctx.strokeStyle = paint(palette, edgeColorVar(edge.kind))
-    ctx.lineWidth = (edgeWidth(edge.score) + (scene.selectedEdgeKey === edgeKey(edge) ? 1.5 : 0)) / k
-    ctx.setLineDash(edgeIsDashed(edge.status) ? [6 / k, 4 / k] : [])
+    ctx.strokeStyle = paint(palette, structural ? '--ink-faint' : edgeColorVar(edge.kind))
+    const weight = structural ? 0.6 : edgeWidth(edge.score)
+    ctx.lineWidth = (weight + (scene.selectedEdgeKey === edgeKey(edge) ? 1.5 : 0)) / k
+    ctx.setLineDash(plain ? [] : [6 / k, 4 / k])
     ctx.stroke()
     ctx.restore()
   }
@@ -164,21 +169,21 @@ export function drawScene(ctx: CanvasRenderingContext2D, scene: GraphScene): voi
   for (const node of scene.nodes) {
     const point = placed.get(node.id)
     if (!point) continue
-    const radius = nodeRadius(node.degree)
+    const radius = nodeRadius(node.degree, node.kind)
     ctx.beginPath()
-    if (node.kind === 'source') {
+    if (node.kind === 'source' && !chunkLevel) {
       ctx.rect(point.x - radius, point.y - radius, radius * 2, radius * 2)
     } else {
       ctx.arc(point.x, point.y, radius, 0, Math.PI * 2)
     }
-    ctx.fillStyle = paint(palette, notebookColorVar(node.notebook || node.kind))
+    ctx.fillStyle = paint(palette, nodeFillVar(node))
     ctx.strokeStyle = paint(palette, kindRingVar(node.kind))
     ctx.lineWidth = 2 / k
     ctx.setLineDash([])
     ctx.fill()
     ctx.stroke()
     if (scene.labelIds.has(node.id)) {
-      const title = node.title || node.id
+      const title = node.kind === 'chunk' ? chunkHeading(node) : node.title || node.id
       ctx.fillStyle = palette.ink
       ctx.fillText(title.slice(0, 42), point.x + radius + 4 / k, point.y)
     }

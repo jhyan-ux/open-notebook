@@ -29,16 +29,23 @@ export const NOTEBOOK_COLOR_VARS = [
   '--sage',
 ] as const
 
-const NODE_ID = /^(note|source):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+const DOC_NODE_ID = /^(note|source):[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+const CHUNK_NODE_ID = /^chunk:[A-Za-z0-9][A-Za-z0-9_:-]{0,220}$/
+
+function isGraphNodeId(id: string): boolean {
+  return DOC_NODE_ID.test(id) || CHUNK_NODE_ID.test(id)
+}
 
 interface LayoutNode extends SimulationNodeDatum {
   id: string
   degree: number
+  kind?: string
 }
 
 interface LayoutLink extends SimulationLinkDatum<LayoutNode> {
   source: string | LayoutNode
   target: string | LayoutNode
+  distance: number
 }
 
 function text(value: unknown): string {
@@ -52,8 +59,18 @@ function statusOf(value: unknown): EdgeStatus {
   return 'suggested'
 }
 
-function kindOfNode(value: unknown): NodeKind {
+function kindOfNode(id: string, value: unknown): NodeKind {
+  if (value === 'chunk' || id.startsWith('chunk:')) return 'chunk'
   return value === 'source' ? 'source' : 'note'
+}
+
+function optionalNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function docKindOf(value: unknown): 'note' | 'source' | undefined {
+  if (value === 'note' || value === 'source') return value
+  return undefined
 }
 
 function finiteNumber(value: unknown, fallback: number): number {
@@ -69,16 +86,34 @@ export function parseGraph(data: unknown): GraphPayload {
       if (!item || typeof item !== 'object') continue
       const row = item as Record<string, unknown>
       const id = text(row.id)
-      if (!NODE_ID.test(id) || seen.has(id)) continue
+      if (!isGraphNodeId(id) || seen.has(id)) continue
       seen.add(id)
-      nodes.push({
+      const kind = kindOfNode(id, row.kind)
+      const node: GraphNode = {
         id,
-        kind: kindOfNode(row.kind),
-        title: text(row.title),
+        kind,
+        title: kind === 'chunk' ? text(row.doc_title) || text(row.title) : text(row.title),
         notebook: text(row.notebook),
         degree: Math.max(0, finiteNumber(row.degree, 0)),
         updated: text(row.updated),
-      })
+      }
+      if (kind === 'chunk') {
+        const chunkId = text(row.chunk_id)
+        const docId = text(row.doc_id)
+        const docTitle = text(row.doc_title)
+        const preview = text(row.text_preview)
+        const docKind = docKindOf(row.doc_kind)
+        const order = optionalNumber(row.order)
+        const chars = optionalNumber(row.chars)
+        if (chunkId) node.chunk_id = chunkId
+        if (docId) node.doc_id = docId
+        if (docTitle) node.doc_title = docTitle
+        if (preview) node.text_preview = preview
+        if (docKind) node.doc_kind = docKind
+        if (order !== undefined) node.order = order
+        if (chars !== undefined) node.chars = Math.max(0, chars)
+      }
+      nodes.push(node)
     }
   }
   const ids = new Set(nodes.map((node) => node.id))
@@ -90,15 +125,24 @@ export function parseGraph(data: unknown): GraphPayload {
       const source = text(row.source)
       const target = text(row.target)
       if (!ids.has(source) || !ids.has(target) || source === target) continue
+      const typeText = text(row.type)
+      const type = typeText === 'belongs_to' || typeText === 'similar' ? typeText : undefined
+      const rawKind = text(row.kind)
       const score = finiteNumber(row.score, 0)
-      edges.push({
+      const edge: GraphEdge = {
         source,
         target,
-        kind: text(row.kind) || 'related',
+        kind: rawKind || (type === 'belongs_to' ? 'belongs_to' : 'related'),
         score: Math.min(1, Math.max(0, score)),
         reason: text(row.reason),
         status: statusOf(row.status),
-      })
+      }
+      if (type) edge.type = type
+      const sourceDoc = text(row.source_doc)
+      const targetDoc = text(row.target_doc)
+      if (sourceDoc) edge.source_doc = sourceDoc
+      if (targetDoc) edge.target_doc = targetDoc
+      edges.push(edge)
     }
   }
   return {
@@ -122,16 +166,21 @@ export function filterGraph(
   const minScore = Number.isFinite(filters.minScore) ? filters.minScore : 0
   const notebooks = new Set(filters.notebooks)
   const kinds = new Set(filters.kinds)
+  const chunkLevel = filters.level === 'chunk'
   const nodes = graph.nodes.filter(
     (node) => notebooks.size === 0 || notebooks.has(node.notebook),
   )
   const visible = new Set(nodes.map((node) => node.id))
   const edges = graph.edges.filter((edge) => {
+    if (!visible.has(edge.source) || !visible.has(edge.target)) return false
+    // A chunk always stays tied to its document.
+    if (edge.type === 'belongs_to') return true
     if (edge.status === 'rejected') return false
     if (edge.score < minScore) return false
-    if (!kinds.has(edge.kind)) return false
-    if (filters.pendingOnly && edge.status !== 'suggested') return false
-    return visible.has(edge.source) && visible.has(edge.target)
+    // Link type and "only suggestions" apply to the document graph.
+    if (!chunkLevel && !kinds.has(edge.kind)) return false
+    if (!chunkLevel && filters.pendingOnly && edge.status !== 'suggested') return false
+    return true
   })
   return { nodes, edges }
 }
@@ -154,9 +203,50 @@ export function applyEdgeStatus(
   }
 }
 
-export function nodeRadius(degree: number): number {
+const CHUNK_RADIUS = 4
+
+export function nodeRadius(degree: number, kind?: string): number {
+  if (kind === 'chunk') return CHUNK_RADIUS
   const value = Number.isFinite(degree) && degree > 0 ? degree : 0
   return Math.min(28, 7 + Math.sqrt(value) * 3.5)
+}
+
+/** Document anchors keep the notebook color. Chunks of one document share a color. */
+export function nodeFillVar(node: Pick<GraphNode, 'kind' | 'notebook' | 'doc_id' | 'id'>): string {
+  if (node.kind === 'chunk') return notebookColorVar(node.doc_id || node.id)
+  return notebookColorVar(node.notebook || node.kind)
+}
+
+export function chunkHeading(node: {
+  id: string
+  doc_title?: string
+  title?: string
+  order?: number
+}): string {
+  const title = (node.doc_title || node.title || '').trim()
+  if (title && typeof node.order === 'number' && Number.isFinite(node.order)) {
+    return `${title} · #${node.order}`
+  }
+  return title || node.id
+}
+
+export function chunkTooltip(node: {
+  id: string
+  doc_title?: string
+  title?: string
+  order?: number
+  text_preview?: string
+}): string {
+  const preview = (node.text_preview || '').trim()
+  const head = chunkHeading(node)
+  return preview ? `${head}\n${preview}` : head
+}
+
+/** Force-link length. Document links stay at the original distance. */
+export function linkDistance(edge: { type?: string }): number {
+  if (edge.type === 'belongs_to') return 40
+  if (edge.type === 'similar') return 140
+  return 96
 }
 
 export function edgeWidth(score: number): number {
@@ -179,7 +269,9 @@ export function edgeColorVar(kind: string): string {
 }
 
 export function kindRingVar(kind: string): string {
-  return kind === 'source' ? '--teal' : '--gold'
+  if (kind === 'source') return '--teal'
+  if (kind === 'chunk') return '--ink-faint'
+  return '--gold'
 }
 
 export function notebookColorVar(notebook: string): string {
@@ -229,7 +321,7 @@ export function pickTarget(
 ): { type: 'node'; node: GraphNode } | { type: 'edge'; edge: GraphEdge } | null {
   let closest: { node: GraphNode; distance: number } | null = null
   for (const item of placed) {
-    const radius = nodeRadius(item.node.degree) + 4
+    const radius = nodeRadius(item.node.degree, item.node.kind) + 4
     const distance = Math.hypot(x - item.x, y - item.y)
     if (distance <= radius && (!closest || distance < closest.distance)) {
       closest = { node: item.node, distance }
@@ -252,18 +344,32 @@ export function pickTarget(
   return edgeHit ? { type: 'edge', edge: edgeHit.edge } : null
 }
 
-export function modalForNode(node: { id: string; kind: string }): {
+export function modalForNode(node: {
+  id: string
+  kind: string
+  doc_id?: string
+  doc_kind?: string
+}): {
   type: 'note' | 'source'
   id: string
 } | null {
+  if (node.kind === 'chunk') {
+    const id = node.doc_id || ''
+    if (!id) return null
+    if (node.doc_kind === 'source') return { type: 'source', id }
+    if (node.doc_kind === 'note') return { type: 'note', id }
+    if (id.startsWith('source:')) return { type: 'source', id }
+    if (id.startsWith('note:')) return { type: 'note', id }
+    return null
+  }
   if (node.kind === 'source') return { type: 'source', id: node.id }
   if (node.kind === 'note') return { type: 'note', id: node.id }
   return null
 }
 
 export function layoutNodes(
-  nodes: Array<Pick<GraphNode, 'id' | 'degree'>>,
-  edges: Array<Pick<GraphEdge, 'source' | 'target'>>,
+  nodes: Array<Pick<GraphNode, 'id' | 'degree' | 'kind'>>,
+  edges: Array<Pick<GraphEdge, 'source' | 'target' | 'type'>>,
   width: number,
   height: number,
 ): Map<string, { x: number; y: number }> {
@@ -273,6 +379,7 @@ export function layoutNodes(
     return {
       id: node.id,
       degree: node.degree,
+      kind: node.kind,
       x: width / 2 + Math.cos(angle) * ring,
       y: height / 2 + Math.sin(angle) * ring,
     }
@@ -281,7 +388,7 @@ export function layoutNodes(
   const links: LayoutLink[] = []
   for (const edge of edges) {
     if (byId.has(edge.source) && byId.has(edge.target)) {
-      links.push({ source: edge.source, target: edge.target })
+      links.push({ source: edge.source, target: edge.target, distance: linkDistance(edge) })
     }
   }
   const simulation = forceSimulation(placed)
@@ -291,14 +398,14 @@ export function layoutNodes(
       'link',
       forceLink<LayoutNode, LayoutLink>(links)
         .id((node) => node.id)
-        .distance(96)
+        .distance((link) => link.distance)
         .strength(0.35),
     )
     .force('charge', forceManyBody<LayoutNode>().strength(-180))
     .force('center', forceCenter(width / 2, height / 2))
     .force(
       'collide',
-      forceCollide<LayoutNode>().radius((node) => nodeRadius(node.degree) + 10),
+      forceCollide<LayoutNode>().radius((node) => nodeRadius(node.degree, node.kind) + 10),
     )
   const ticks = Math.min(240, 80 + placed.length * 2)
   for (let tick = 0; tick < ticks; tick += 1) simulation.tick()
@@ -322,7 +429,7 @@ export interface Fit {
 /** Maps graph point (x, y) to screen (k * x + tx, k * y + ty).
  * Leaves room on the right so node labels are not clipped. */
 export function fitTransform(
-  points: Array<{ x: number; y: number; degree: number }>,
+  points: Array<{ x: number; y: number; degree: number; kind?: string }>,
   width: number,
   height: number,
 ): Fit {
@@ -332,7 +439,7 @@ export function fitTransform(
   let maxX = -Infinity
   let maxY = -Infinity
   for (const point of points) {
-    const radius = nodeRadius(point.degree) + 16
+    const radius = nodeRadius(point.degree, point.kind) + 16
     minX = Math.min(minX, point.x - radius)
     minY = Math.min(minY, point.y - radius)
     maxX = Math.max(maxX, point.x + radius)
