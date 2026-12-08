@@ -5,16 +5,19 @@ queues ``generate_article`` instead of waiting on the model. The source chat
 page polls that job.
 
 The system prompt is the default transformation instructions plus the
-transformation named by ``ARTICLE_TRANSFORMATION`` (default ``Article Draft``).
-Whatever that prompt asks the model to write is stored as the insight, with
-no schema and no fields filled in by this module. A leading YAML block is
+transformation named by ``ARTICLE_TRANSFORMATION`` (default ``Article Draft``),
+plus today's calendar date in Asia/Shanghai. That date is context for the
+model. Whatever the prompt asks the model to write is stored as the insight,
+with no schema and no fields filled in by this module. A leading YAML block is
 read only to name the insight in the UI; the stored text is the model output.
 """
 
 import asyncio
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional, Sequence
+from zoneinfo import ZoneInfo
 
 from ai_prompter import Prompter
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -41,6 +44,9 @@ from open_notebook.utils.text_utils import extract_text_content
 
 ARTICLE_TRANSFORMATION_ENV = "ARTICLE_TRANSFORMATION"
 DEFAULT_ARTICLE_TRANSFORMATION = "Article Draft"
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+# Monday is 0, matching ``datetime.weekday``.
+_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 _SAVE_ATTEMPTS = 3
 
@@ -217,11 +223,32 @@ def _reject_truncated(response: object) -> None:
             )
 
 
-async def _system_prompt(transformation: Transformation) -> str:
+def article_today(now: Optional[datetime] = None) -> str:
+    """Shanghai calendar date for the prompt. The saved article is not edited.
+
+    A naive ``now`` is read as Asia/Shanghai. An aware one is converted.
+    ``None`` is the clock. The line is context: the model writes ``date:``
+    itself when the Article Draft prompt asks for it.
+    """
+    if now is None:
+        moment = datetime.now(SHANGHAI)
+    elif now.tzinfo is None:
+        moment = now.replace(tzinfo=SHANGHAI)
+    else:
+        moment = now.astimezone(SHANGHAI)
+    day = moment.date().isoformat()
+    return f"今天日期（Asia/Shanghai）：{day} {_WEEKDAYS[moment.weekday()]}"
+
+
+async def _system_prompt(
+    transformation: Transformation, now: Optional[datetime] = None
+) -> str:
     """Default transformation instructions, then the Article Draft prompt.
 
     The transformation prompt is user-controlled text. It is passed into a
     fixed template as a variable, never compiled as the template itself.
+    ``today`` is the Shanghai date, also a variable, and is not written
+    into the insight.
     """
     instructions = (transformation.prompt or "").strip()
     if not instructions:
@@ -234,7 +261,7 @@ async def _system_prompt(transformation: Transformation) -> str:
             f"{default_prompts.transformation_instructions}\n\n{instructions}"
         )
     return Prompter(prompt_template="article/system").render(
-        data={"instructions": instructions}
+        data={"instructions": instructions, "today": article_today(now)}
     )
 
 
@@ -304,6 +331,7 @@ async def generate_source_article(
     messages: Sequence[ConversationTurn] = (),
     instructions: str = "",
     transformation: Optional[Transformation] = None,
+    now: Optional[datetime] = None,
 ) -> ArticleResult:
     """Draft the article and store the model output as an insight of ``source``.
 
@@ -317,7 +345,7 @@ async def generate_source_article(
 
     try:
         rules = transformation or await resolve_article_transformation()
-        system_prompt = await _system_prompt(rules)
+        system_prompt = await _system_prompt(rules, now)
         human = _human_message(source, messages, instructions)
         model = await provision_langchain_model(
             system_prompt + human,

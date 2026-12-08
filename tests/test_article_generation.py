@@ -4,6 +4,7 @@ The Article Draft prompt decides the shape. This module no longer asks for
 JSON, retries tags, or writes front matter.
 """
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -20,6 +21,7 @@ from commands.article_commands import (
 )
 from open_notebook.articles import (
     ConversationTurn,
+    article_today,
     conversation_for_article,
     generate_source_article,
     persist_article_insight,
@@ -95,8 +97,19 @@ def article_call():
         )
 
 
+def test_shanghai_date_crosses_the_utc_evening():
+    # 16:30 UTC is already the next calendar day in Asia/Shanghai.
+    moment = datetime(2026, 12, 7, 16, 30, tzinfo=timezone.utc)
+    assert article_today(moment) == "今天日期（Asia/Shanghai）：2026-12-08 星期二"
+    naive = datetime(2026, 12, 8, 9, 0)
+    assert article_today(naive) == "今天日期（Asia/Shanghai）：2026-12-08 星期二"
+
+
 @pytest.mark.asyncio
 async def test_generate_saves_the_model_text_unchanged(article_call):
+    # Frozen so the prompt date does not follow the clock. The saved text
+    # is still only what the model returned.
+    moment = datetime(2026, 12, 7, 16, 30, tzinfo=timezone.utc)
     result = await generate_source_article(
         article_call.source,
         messages=[
@@ -105,6 +118,7 @@ async def test_generate_saves_the_model_text_unchanged(article_call):
         ],
         instructions="更短一点",
         transformation=_transformation(),
+        now=moment,
     )
 
     assert result.insight_id == "source_insight:art"
@@ -122,7 +136,10 @@ async def test_generate_saves_the_model_text_unchanged(article_call):
 
     system = article_call.chain.ainvoke.await_args.args[0][0].content
     human = article_call.chain.ainvoke.await_args.args[0][1].content
-    assert system.strip() == "DEFAULT_PROMPT\n\nTRANSFORMATION_PROMPT"
+    assert system.strip().startswith("今天日期（Asia/Shanghai）：2026-12-08 星期二")
+    assert "DEFAULT_PROMPT\n\nTRANSFORMATION_PROMPT" in system
+    assert system.index("今天日期") < system.index("DEFAULT_PROMPT")
+    assert "2026-12-08" not in result.content
     assert "JSON" not in system
     assert "ARTICLE FIELDS" not in system
     assert "# SOURCE" in human
