@@ -23,8 +23,12 @@ Character offsets are not stored. For a source they are the code-point
 indexes of each chunk's stored text inside ``full_text``, taking the first
 match at or after the previous chunk's end, in the order above. A chunk
 that cannot be found has ``char_start`` and ``char_end`` null. For a note
-they are ``0`` and ``len(content)`` when the content is a string, otherwise
-null. ``len`` counts Unicode code points.
+they are the body's place inside ``content``: ``char_start`` is where the
+body begins after a leading YAML front matter block (``0`` when there is
+no such block) and ``char_end`` is the end of that body. Without a string
+``content`` both are null. ``GET /api/brain/chunks/{note id}`` returns the
+body only. ``len`` counts Unicode code points. The note's ``content_hash``
+is still the hash of the full stored content.
 """
 
 import asyncio
@@ -48,6 +52,7 @@ from open_notebook.exceptions import (
     NotFoundError,
     OpenNotebookError,
 )
+from open_notebook.utils.front_matter import split_leading_front_matter
 
 router = APIRouter(prefix="/brain")
 
@@ -405,10 +410,25 @@ def _public_chunks(
     return public
 
 
-def _note_span(content: Any) -> tuple[Optional[int], Optional[int]]:
+def _note_passage(
+    content: Any,
+) -> tuple[Optional[str], Optional[int], Optional[int]]:
+    """Body text and its code-point span inside the stored note content.
+
+    A leading YAML front matter block is not part of the body. The span is
+    ``content[start:end]``. Without a string ``content``, all three are null.
+    """
     if isinstance(content, str):
-        return 0, len(content)
-    return None, None
+        split = split_leading_front_matter(content)
+        return split.text, split.start, split.end
+    return None, None, None
+
+
+def _note_span(content: Any) -> tuple[Optional[int], Optional[int]]:
+    if not isinstance(content, str):
+        return None, None
+    split = split_leading_front_matter(content)
+    return split.start, split.end
 
 
 def _note_hash(content: Any) -> str:
@@ -629,9 +649,7 @@ async def _note_chunk(chunk_id: str) -> BrainChunkText:
     rows = await _query(_ONE_NOTE, {"chunk_id": _record_id(chunk_id, "note")})
     if not rows or _as_vector(rows[0].get("embedding")) is None:
         raise NotFoundError("Chunk not found")
-    content = rows[0].get("content")
-    text = content if isinstance(content, str) else None
-    start, end = _note_span(content)
+    text, start, end = _note_passage(rows[0].get("content"))
     return BrainChunkText(
         chunk_id=_id_str(rows[0].get("id")) or chunk_id,
         parent_id=_id_str(rows[0].get("id")) or chunk_id,

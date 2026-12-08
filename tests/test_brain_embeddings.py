@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from api.auth import PasswordAuthMiddleware
 from api.routers.brain_embeddings import router
 from open_notebook.exceptions import InvalidInputError, NotFoundError
+from open_notebook.utils.front_matter import split_leading_front_matter
 
 NOTE_BODY = "note-body-should-not-leak"
 CHUNK_ONE = "alpha-chunk-one-should-not-leak"
@@ -674,3 +675,117 @@ def test_model_is_null_when_no_default_is_configured(
     body = client.get("/api/brain/embeddings").json()
     assert body["model"] is None
     assert body["items"]
+
+
+def _note_row(note_id: str, content: str, embedding: Optional[list[float]]) -> dict:
+    return {
+        "note": {
+            "id": note_id,
+            "title": note_id,
+            "content": content,
+            "embedding": embedding,
+            "updated": "2026-03-01T00:00:00",
+        },
+        "notebook_id": "notebook:alpha",
+    }
+
+
+def test_note_offsets_and_chunk_text_follow_the_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """char_start is the body inside the stored note, and the chunk is that body."""
+    front = (
+        "\ufeff\r\n---\r\n"
+        "title: Garden\r\n"
+        "date: 2026-04-01\r\n"
+        "publish: true\r\n"
+        "summary: FM-SUMMARY-xyz\r\n"
+        "tag: garden\r\n"
+        "cover: cover.jpg\r\n"
+        "slug: garden-notes\r\n"
+        "pinned: true\r\n"
+        "graph: true\r\n"
+        "---\r\n"
+    )
+    body = "BODY-TOKEN-xyz\r\n"
+    content = front + body
+    split = split_leading_front_matter(content)
+    assert split.found is True
+    assert split.text == body
+    assert content[split.start : split.end] == body
+
+    empty = "---\ntitle: only\npublish: false\n---\n"
+    empty_split = split_leading_front_matter(empty)
+    malformed = "---\npublish: true\nno closing fence\nBODY-TOKEN-xyz"
+    plain = "note-body-should-not-leak"
+
+    client, _calls = _client(
+        monkeypatch,
+        notes=[
+            _note_row("note:front", content, [0.5, 0.5]),
+            _note_row("note:emptybody", empty, [0.2, 0.2]),
+            _note_row("note:malformed", malformed, [0.3, 0.3]),
+            _note_row("note:plain", plain, [0.4, 0.4]),
+        ],
+        sources=[],
+        embeddings=[],
+    )
+
+    listing = client.get("/api/brain/embeddings")
+    assert listing.status_code == 200
+    listed = listing.json()
+    assert "FM-SUMMARY-xyz" not in listing.text
+    assert "BODY-TOKEN-xyz" not in listing.text
+    assert "publish" not in listing.text
+
+    front_item = _item(listed, "note:front", "Alpha")
+    assert front_item["content_hash"] == _sha(content)
+    assert front_item["chunks"] == [
+        {
+            "chunk_id": "note:front",
+            "order": 0,
+            "char_start": split.start,
+            "char_end": split.end,
+            "vector": [0.5, 0.5],
+        }
+    ]
+    assert front_item["chunks"][0]["char_start"] > 0
+    assert content[split.start : split.end] == body
+
+    empty_item = _item(listed, "note:emptybody", "Alpha")
+    assert empty_item["content_hash"] == _sha(empty)
+    assert empty_item["chunks"][0]["char_start"] == empty_split.start
+    assert empty_item["chunks"][0]["char_end"] == empty_split.end
+    assert empty_item["chunks"][0]["char_start"] == empty_item["chunks"][0]["char_end"]
+
+    malformed_item = _item(listed, "note:malformed", "Alpha")
+    assert malformed_item["chunks"][0]["char_start"] == 0
+    assert malformed_item["chunks"][0]["char_end"] == len(malformed)
+
+    plain_item = _item(listed, "note:plain", "Alpha")
+    assert plain_item["chunks"][0]["char_start"] == 0
+    assert plain_item["chunks"][0]["char_end"] == len(plain)
+
+    chunk = client.get("/api/brain/chunks/note:front")
+    assert chunk.status_code == 200
+    assert chunk.json() == {
+        "chunk_id": "note:front",
+        "parent_id": "note:front",
+        "order": 0,
+        "char_start": split.start,
+        "char_end": split.end,
+        "text": body,
+    }
+    assert "FM-SUMMARY-xyz" not in chunk.json()["text"]
+    assert "publish" not in chunk.json()["text"]
+
+    empty_chunk = client.get("/api/brain/chunks/note:emptybody").json()
+    assert empty_chunk["text"] == empty_split.text
+    assert empty_chunk["char_start"] == empty_split.start
+    assert empty_chunk["char_end"] == empty_split.end
+    assert "publish" not in (empty_chunk["text"] or "")
+
+    malformed_chunk = client.get("/api/brain/chunks/note:malformed").json()
+    assert malformed_chunk["text"] == malformed
+    assert malformed_chunk["char_start"] == 0
+    assert malformed_chunk["char_end"] == len(malformed)
