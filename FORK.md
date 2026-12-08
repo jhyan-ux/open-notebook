@@ -9,7 +9,7 @@
 - `frontend/src/app/(dashboard)/transformations/components/TransformationEditorDialog.tsx`：矮窗口里转换编辑弹窗的取消/保存按钮不再被裁掉。字段和 prompt 在弹窗里一起滚动，底栏固定。
 - `.github/workflows/build-fork.yml`（新增）：构建并推送本 fork 的 `runtime` 镜像。
 - `.github/workflows/build-and-release.yml`、`.github/workflows/build-dev.yml`：每个 job 加上 `github.repository == 'lfnovo/open-notebook'`。文件保留，fork 上不会推 Docker Hub 或上游 GHCR。
-- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页（含批量删除）、同步页、知识图谱页和读取已存向量的接口。
+- `CHANGELOG.md`：记录上面的弹窗修复，以及语音页（含批量删除）、同步页、知识图谱页、读取已存向量的接口，和笔记向量不再包含文首 YAML。
 - `FORK.md`（新增）：本说明。
 - `api/main.py`：注册语音代理路由（一行 `include_router`），再注册同步代理路由（一行 `include_router`），再注册图谱代理路由（一行 `include_router`），再注册读取已存向量的路由（一行 `include_router`）。
 - `frontend/src/components/layout/AppSidebar.tsx`：侧边栏「收集」里增加「语音」（Mic 图标）；「处理」里增加「同步」（RefreshCw 图标）和「知识图谱」（Network 图标）。
@@ -27,8 +27,11 @@
 - `frontend/src/app/(dashboard)/graph/page.tsx`（新增）、`frontend/src/components/graph/*`（新增）：知识图谱页。
 - `frontend/src/lib/api/brain-graph.ts`、`frontend/src/lib/hooks/use-brain-graph.ts`、`frontend/src/lib/types/brain-graph.ts`、`frontend/src/lib/graph/*`（新增）：请求、筛选和画布。
 - `tests/fake_brain_graph.py`、`tests/test_brain_graph_proxy.py`（新增）：只在测试里用的假图谱接口，不进运行时。
-- `api/routers/brain_embeddings.py`（新增）：`GET /api/brain/embeddings` 按块返回已存向量，`GET /api/brain/chunks/{chunk_id}` 按需取一块原文。不是代理，不用 `BRAIN_TOKEN`。说明见下面「读取已存向量」。
-- `tests/test_brain_embeddings.py`（新增）：密码、向量、缺失、笔记本名称和正文不泄露。
+- `api/routers/brain_embeddings.py`（新增）：`GET /api/brain/embeddings` 按块返回已存向量，`GET /api/brain/chunks/{chunk_id}` 按需取一块原文。不是代理，不用 `BRAIN_TOKEN`。说明见下面「读取已存向量」。笔记的 `char_start` / `char_end` 指向去掉文首 YAML 之后的正文，块接口只返回这段正文。
+- `tests/test_brain_embeddings.py`（新增）：密码、向量、缺失、笔记本名称、正文不泄露，以及笔记偏移落在正文上。
+- `open_notebook/utils/front_matter.py`（新增）：识别文首 YAML front matter。没有结束行就当普通正文。
+- `commands/embedding_commands.py`：`embed_note` 只嵌入正文，不改库里的笔记。正文为空就把 `note.embedding` 写成空。`embed_source` 仅在 `full_text` 以同一块开头时去掉它，不改 `full_text`。
+- `tests/test_front_matter.py`、`tests/test_embed_front_matter.py`（新增）：剥离、嵌入收到的是正文、来源、以及只重算笔记的重建。
 
 ## 同步上游
 
@@ -36,7 +39,7 @@
 2. `git fetch upstream --tags`
 3. 从本仓库 `main` 开同步分支，例如 `sync/v1.17.0`
 4. 合并要跟上的上游 tag：`git merge v1.17.0`
-5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice`、`brain_sync`、`brain_graph` 和 `brain_embeddings` 注册，`frontend/package.json` 里的 d3 声明，以及 `AppSidebar.tsx` 里的「语音」「同步」和「知识图谱」入口
+5. 冲突时留下本 fork 的 `build-fork.yml`、`FORK.md`，两个上游发布工作流上的仓库判断，`api/main.py` 里的 `brain_voice`、`brain_sync`、`brain_graph` 和 `brain_embeddings` 注册，`frontend/package.json` 里的 d3 声明，`AppSidebar.tsx` 里的「语音」「同步」和「知识图谱」入口，以及 `open_notebook/utils/front_matter.py`、`commands/embedding_commands.py` 里去掉文首 YAML 的改动、`api/routers/brain_embeddings.py` 里笔记偏移指向正文的改动
 6. 跑测试。仓库根目录：`uv run ruff check .`、`uv run ruff format --check .`、`uv run python -m mypy .`、`uv run pytest tests/`。`frontend/` 里：`npm run lint`、`npm run test`、`npm run build`
 7. 向本仓库 `main` 开 PR。不要直接推 `main`
 
@@ -128,12 +131,45 @@ Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*` 和 `/
 
 上面的 `vector` 被截短了。实际长度就是 `dim`。
 
-- 笔记有 `note.embedding` 时只有一块。`chunk_id` 就是笔记 id（`note:abc`），`order` 为 0，`char_start` 为 0，`char_end` 是正文字符数。没有向量时 `chunks` 为 `[]`。
+- 笔记有 `note.embedding` 时只有一块。`chunk_id` 就是笔记 id（`note:abc`），`order` 为 0。`char_start` 是去掉文首 YAML front matter 之后，正文在笔记 `content` 里的起点（没有这块时是 0）。`char_end` 是这段正文的结尾。`content[char_start:char_end]` 就是正文。没有向量时 `chunks` 为 `[]`。`content_hash` 仍是整篇 `content`（含 front matter）的 SHA-256。
 - 来源块的 `chunk_id` 是 `source_embedding` 记录 id，`order` 是库里的 `order`，`vector` 是存进去的那条，不做平均。没有块向量时 `chunks` 为 `[]`。
 - `source_embedding` 不存字符偏移。`char_start` / `char_end` 是把块原文按顺序在来源 `full_text` 里精确查找得到的（从前一块结尾接着找）。找不到时两个都是 `null`。
-- `content_hash` 是笔记正文的 SHA-256（UTF-8，十六进制）。来源在 `full_text` 去掉空白后仍非空时哈希正文，否则哈希标题。这个列表接口不返回笔记正文、来源正文或分块文本。
+- `content_hash` 是笔记整篇 `content` 的 SHA-256（含文首 YAML；UTF-8，十六进制）。来源在 `full_text` 去掉空白后仍非空时哈希全文，否则哈希标题。这个列表接口不返回笔记正文、来源正文或分块文本。
 - 只包含用 `artifact` 连到笔记本的笔记，和用 `reference` 连到笔记本的来源。
 
-`GET /api/brain/chunks/{chunk_id}` 返回 `{chunk_id, parent_id, order, char_start, char_end, text}`。笔记的 `parent_id` 是笔记 id，来源块的是来源 id。找不到是 404。偏移和列表接口一致。
+`GET /api/brain/chunks/{chunk_id}` 返回 `{chunk_id, parent_id, order, char_start, char_end, text}`。笔记的 `parent_id` 是笔记 id，`text` 只是正文，不含文首 YAML。来源块的 `parent_id` 是来源 id，`text` 是库里的那一块。找不到是 404。偏移和列表接口一致。
+
+## 重新计算已有笔记的向量
+
+笔记保存时会异步跑 `embed_note`。向量现在只含正文。文首如果是 YAML front matter（去掉 BOM 和开头空白后，第一行是 `---`，后面另有一行 `---` 或 `...`），`publish`、`date`、`summary` 这些字段不进入向量。笔记原文不改。去掉之后正文是空的，就把 `note.embedding` 写成空，不用 front matter 去算。没有结束行时整篇照旧嵌入。
+
+仓库里没有单独的「把笔记存成来源」路径。来源的 `full_text` 若以同一块开头，`embed_source` 分块前同样去掉，库里的 `full_text` 不改。普通上传不以 `---` 开头，分出来的块和以前一样。
+
+已经在库里的笔记还是旧向量（正文和 front matter 算在一起）。升级后要重算一次。用现成的 `POST /api/embeddings/rebuild`，只包含笔记。这个接口本来就走笔记本密码，没有新口令。镜像里 API 听 `5055`，worker 和 API 在同一个容器里（supervisord）。worker 没在跑的话，任务会一直停在队列里。
+
+先找到映射了 `5055` 的容器（compose 服务名是 `open_notebook`，实际名字以 `docker ps` 为准）：
+
+```bash
+docker ps --format '{{.Names}}\t{{.Ports}}' | grep 5055
+```
+
+在那个容器里提交。把 `CONTAINER` 换成上面的名字。没设 `OPEN_NOTEBOOK_PASSWORD` 时，去掉 `-H "Authorization: ..."` 那一行。
+
+```bash
+CONTAINER=open_notebook
+docker exec \
+  -e PAYLOAD='{"mode":"all","include_sources":false,"include_notes":true,"include_insights":false}' \
+  "$CONTAINER" \
+  sh -c 'curl -sS -X POST http://127.0.0.1:5055/api/embeddings/rebuild -H "Authorization: Bearer ${OPEN_NOTEBOOK_PASSWORD}" -H "Content-Type: application/json" -d "$PAYLOAD"'
+```
+
+返回里的 `command_id` 只表示每条笔记的 `embed_note` 已经放进队列。下面这条看的是提交进度，不是向量已经算完。状态变成 completed 之后，还要等同一个容器里的 worker 跑完这些任务。worker 日志里有 `Successfully embedded note`。只剩 front matter 的笔记会清掉向量，不会报失败。
+
+```bash
+docker exec "$CONTAINER" \
+  sh -c 'curl -sS http://127.0.0.1:5055/api/embeddings/rebuild/COMMAND_ID/status -H "Authorization: Bearer ${OPEN_NOTEBOOK_PASSWORD}"'
+```
+
+这次不要打开 `include_sources`，除非你也想重算全部来源。带 front matter 的来源要等下一次 `embed_source`（或一次包含来源的重建）才会去掉文首。
 
 块向量只为当前这一页的文档加载。更细的英文说明在 [api-reference.md](docs/7-DEVELOPMENT/api-reference.md#stored-embeddings)。

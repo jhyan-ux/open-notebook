@@ -33,6 +33,8 @@ export OPEN_NOTEBOOK_CHUNK_OVERLAP=150
 
 All embedding is fire-and-forget through the surreal-commands worker — nothing embeds if the worker isn't running.
 
+**YAML front matter.** Before a note is embedded, a leading YAML block is removed and only the body goes to the model. The block must start the text (a BOM and leading whitespace are allowed) with a line that is `---`, and close on a later line that is `---` or `...`. A missing closer leaves the text unchanged. The note stored in the database is not rewritten. An empty body clears `note.embedding` instead of embedding the block. `embed_source` uses the same rule when `full_text` starts with that block, and does not rewrite `full_text`. A source that does not start with the block is chunked as before. Insights are unchanged. Notes embedded before this rule keep the old vector until `POST /api/embeddings/rebuild` is run for notes. The container command is in [FORK.md](../../FORK.md).
+
 ## Context building (`utils/context_builder.py`)
 
 The single implementation behind both context consumers:

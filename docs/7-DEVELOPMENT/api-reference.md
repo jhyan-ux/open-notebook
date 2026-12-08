@@ -98,13 +98,24 @@ A note or source that belongs to several of the selected notebooks is returned *
 
 The `vector` arrays above are shortened. A real vector is `dim` floats.
 
-- A note with `note.embedding` has one chunk. `chunk_id` is the note id (`note:abc`), `order` is `0`, `char_start` is `0`, and `char_end` is the number of Unicode code points in the note content. Without an embedding, `chunks` is `[]`.
+- A note with `note.embedding` has one chunk. `chunk_id` is the note id (`note:abc`) and `order` is `0`. `char_start` is where the body begins after a leading YAML front matter block (`0` when there is no such block) and `char_end` is the end of that body, counted in Unicode code points inside the stored content. `GET /api/brain/chunks/{note id}` returns the body only. The note's `content_hash` is still the hash of the full stored content, front matter included. Without an embedding, `chunks` is `[]`.
 - A source chunk's `chunk_id` is the `source_embedding` record id and `order` is the stored `source_embedding.order`. The stored vector is returned unchanged. A source with no chunk vectors has `chunks: []`.
 - `char_start` and `char_end` are not stored on `source_embedding`. They are filled in when each chunk's stored text is an exact substring of the source `full_text`, searching forward from the previous chunk's end. If that text cannot be found, both are `null`.
 - `content_hash` is the hex SHA-256 of the note's content (UTF-8). For a source it is the hash of `full_text` when that text is non-empty after trimming, otherwise the hash of the title. The embeddings response does not include note text, source text, or chunk text.
 - Only notes linked by an `artifact` edge and sources linked by a `reference` edge are included.
 
-`GET /api/brain/chunks/{chunk_id}` returns one passage: `{chunk_id, parent_id, order, char_start, char_end, text}`. For a note, `parent_id` is the note id. For a source chunk it is the source id. A missing id is `404`. The offsets match the list endpoint.
+`GET /api/brain/chunks/{chunk_id}` returns one passage: `{chunk_id, parent_id, order, char_start, char_end, text}`. For a note, `parent_id` is the note id and `text` is the body after a leading YAML front matter block. For a source chunk, `parent_id` is the source id and `text` is the stored chunk. A missing id is `404`. The offsets match the list endpoint.
+
+Notes saved before that rule still have a vector of the whole content, front matter included. Rebuild note embeddings with the existing endpoint (same password as every other `/api` route). The worker must be running; the returned command id means the jobs were queued.
+
+```bash
+curl -X POST http://localhost:5055/api/embeddings/rebuild \
+  -H "Authorization: Bearer $OPEN_NOTEBOOK_PASSWORD" \
+  -H "Content-Type: application/json" \
+  -d '{"mode":"all","include_sources":false,"include_notes":true,"include_insights":false}'
+```
+
+The command to run that from inside the container is in [FORK.md](../../FORK.md).
 
 Chunk vectors are loaded only for the documents on the current page.
 

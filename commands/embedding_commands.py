@@ -23,6 +23,7 @@ from open_notebook.exceptions import (
 )
 from open_notebook.utils.chunking import ContentType, chunk_text, detect_content_type
 from open_notebook.utils.embedding import generate_embedding, generate_embeddings
+from open_notebook.utils.front_matter import split_leading_front_matter
 
 # NOTE: `stop_on` below can never trigger in practice — each command catches
 # ValueError (and NotFoundError) internally and returns success=False instead
@@ -104,16 +105,29 @@ async def _embed_record(
         raise
 
 
+async def _clear_record_embedding(record_id: str) -> None:
+    """Store no vector. Does not change the record's content."""
+    await repo_query(
+        "UPDATE $record_id SET embedding = NONE",
+        {"record_id": ensure_record_id(record_id)},
+    )
+
+
 async def _embed_markdown_record(
     input_data: CommandInput,
     *,
     label: str,
     record_id: str,
     loader: Callable[[str], Awaitable[Any]],
+    strip_front_matter: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     """
     Load a record, validate its content, embed it as markdown and UPSERT the
     embedding back onto the record. Shared by embed_note and embed_insight.
+
+    Notes pass ``strip_front_matter`` so a leading YAML block is not embedded.
+    The stored content is left as written. An empty body clears the embedding
+    instead of embedding that block. Insights keep their full content.
     """
     # 1. Load record
     record = await loader(record_id)
@@ -123,14 +137,22 @@ async def _embed_markdown_record(
     if not record.content or not record.content.strip():
         raise ValueError(f"{label} '{record_id}' has no content to embed")
 
+    text = record.content
+    if strip_front_matter:
+        split = split_leading_front_matter(record.content)
+        if split.found and not split.text.strip():
+            await _clear_record_embedding(record_id)
+            return {}, " (front matter only; embedding cleared)"
+        text = split.text
+
     # 2. Generate embedding (auto-chunks + mean pools if needed)
     # Notes and insights are typically markdown content
     cmd_id = get_command_id(input_data)
     embedding = await generate_embedding(
-        record.content, content_type=ContentType.MARKDOWN, command_id=cmd_id
+        text, content_type=ContentType.MARKDOWN, command_id=cmd_id
     )
 
-    # 3. UPSERT embedding into the record
+    # 3. UPSERT embedding into the record. Content is not written here.
     await repo_query(
         "UPDATE $record_id SET embedding = $embedding",
         {
@@ -234,8 +256,10 @@ async def embed_note_command(input_data: EmbedNoteInput) -> EmbedNoteOutput:
 
     Flow:
     1. Load Note by ID
-    2. Generate embedding via generate_embedding() (auto-chunks + mean pools if needed)
-    3. UPSERT note embedding in database
+    2. Drop a leading YAML front matter block, when the content has one
+    3. Generate embedding via generate_embedding() on the body only
+       (auto-chunks + mean pools if needed). An empty body stores no embedding.
+    4. UPSERT note embedding in database. The stored note content is unchanged.
 
     Retry Strategy:
     - Retries up to 5 times for transient failures (network, timeout, etc.)
@@ -250,6 +274,7 @@ async def embed_note_command(input_data: EmbedNoteInput) -> EmbedNoteOutput:
             label="Note",
             record_id=input_data.note_id,
             loader=Note.get,
+            strip_front_matter=True,
         )
 
     _, processing_time, error_message = await _embed_record(
@@ -321,10 +346,13 @@ async def embed_source_command(input_data: EmbedSourceInput) -> EmbedSourceOutpu
     Flow:
     1. Load Source by ID
     2. DELETE existing source_embedding records for this source
-    3. Detect content type from file path or content
-    4. Chunk text using appropriate splitter
-    5. Generate embeddings for all chunks in batches
-    6. Bulk INSERT source_embedding records
+    3. Drop a leading YAML front matter block when full_text starts with one.
+       The stored full_text is not rewritten. Text that does not start with
+       that block is chunked unchanged.
+    4. Detect content type from file path or content
+    5. Chunk the body using the appropriate splitter
+    6. Generate embeddings for all chunks in batches
+    7. Bulk INSERT source_embedding records. An empty body stores no chunks.
 
     Retry Strategy:
     - Retries up to 5 times for transient failures (network, timeout, etc.)
@@ -342,6 +370,12 @@ async def embed_source_command(input_data: EmbedSourceInput) -> EmbedSourceOutpu
         if not source.full_text or not source.full_text.strip():
             raise ValueError(f"Source '{input_data.source_id}' has no text to embed")
 
+        # Front matter is metadata. Strip it only when full_text actually
+        # starts with a closed block, so a normal upload is unchanged.
+        # full_text itself stays in the source record.
+        split = split_leading_front_matter(source.full_text)
+        embed_text = split.text
+
         # 2. DELETE existing embeddings (idempotency)
         logger.debug(f"Deleting existing embeddings for source {input_data.source_id}")
         await repo_query(
@@ -349,13 +383,19 @@ async def embed_source_command(input_data: EmbedSourceInput) -> EmbedSourceOutpu
             {"source_id": ensure_record_id(input_data.source_id)},
         )
 
+        if split.found and not embed_text.strip():
+            return (
+                {"chunks_created": 0},
+                " (front matter only; no chunks stored)",
+            )
+
         # 3. Detect content type from file path if available
         file_path = source.asset.file_path if source.asset else None
-        content_type = detect_content_type(source.full_text, file_path)
+        content_type = detect_content_type(embed_text, file_path)
         logger.debug(f"Detected content type: {content_type.value}")
 
-        # 4. Chunk text using appropriate splitter
-        chunks = chunk_text(source.full_text, content_type=content_type)
+        # 4. Chunk the body (the original text when there is no front matter)
+        chunks = chunk_text(embed_text, content_type=content_type)
         total_chunks = len(chunks)
 
         # Log chunk statistics for debugging
