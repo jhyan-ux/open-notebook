@@ -1,22 +1,51 @@
 'use client'
 
 import { useRouter, useParams } from 'next/navigation'
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { ArrowLeft } from 'lucide-react'
 import { useSourceChat } from '@/lib/hooks/use-source-chat'
 import { ChatPanel } from '@/components/sources/ChatPanel'
 import { useNavigation } from '@/lib/hooks/use-navigation'
 import { SourceDetailContent } from '@/components/sources/SourceDetailContent'
+import { sourceChatApi } from '@/lib/api/source-chat'
+import { forkText } from '@/lib/fork-strings'
+import { useTranslation } from '@/lib/hooks/use-translation'
+import { getApiErrorMessage } from '@/lib/utils/error-handler'
 
 export default function SourceDetailPage() {
   const router = useRouter()
   const params = useParams()
   const sourceId = params?.id ? decodeURIComponent(params.id as string) : ''
   const navigation = useNavigation()
+  const { t, language } = useTranslation()
+  const [generatingArticle, setGeneratingArticle] = useState(false)
+  const [insightRefreshKey, setInsightRefreshKey] = useState(0)
 
   // Initialize source chat
   const chat = useSourceChat(sourceId)
+
+  const handleGenerateArticle = useCallback(async (instructions: string) => {
+    setGeneratingArticle(true)
+    try {
+      const result = await sourceChatApi.generateArticle(sourceId, {
+        session_id: chat.currentSessionId ?? undefined,
+        instructions,
+      })
+      toast.success(forkText(language, 'articleSaved', { title: result.title }))
+      setInsightRefreshKey((key) => key + 1)
+    } catch (err: unknown) {
+      const error = err as { response?: { data?: { detail?: string } }; message?: string }
+      const detail = error.response?.data?.detail || error.message
+      toast.error(detail
+        ? getApiErrorMessage(detail, (key) => t(key))
+        : forkText(language, 'articleFailed'))
+      throw err
+    } finally {
+      setGeneratingArticle(false)
+    }
+  }, [sourceId, chat.currentSessionId, language, t])
 
   const handleBack = useCallback(() => {
     const returnPath = navigation.getReturnPath()
@@ -47,6 +76,7 @@ export default function SourceDetailPage() {
             sourceId={sourceId}
             showChatButton={false}
             onClose={handleBack}
+            insightsRefreshKey={insightRefreshKey}
           />
         </div>
 
@@ -70,6 +100,8 @@ export default function SourceDetailPage() {
             onUpdateSession={(sessionId, title) => chat.updateSession(sessionId, { title })}
             onDeleteSession={chat.deleteSession}
             loadingSessions={chat.loadingSessions}
+            onGenerateArticle={handleGenerateArticle}
+            generatingArticle={generatingArticle}
           />
         </div>
       </div>

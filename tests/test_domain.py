@@ -519,6 +519,8 @@ class TestNoteDomain:
             note = await insight.save_as_note("notebook:test")
 
         assert note.note_type == "ai"
+        assert note.title == "Summary from source Paper"
+        assert note.content == "Insight content"
         mock_add.assert_awaited_once_with("notebook:test")
 
 

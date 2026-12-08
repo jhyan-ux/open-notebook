@@ -46,6 +46,22 @@ export const sourceChatApi = {
     await apiClient.delete(`/sources/${sourceId}/chat/sessions/${sessionId}`)
   },
 
+  generateArticle: async (
+    sourceId: string,
+    data: {
+      session_id?: string
+      messages?: { type: 'human' | 'ai'; content: string }[]
+      instructions?: string
+    }
+  ) => {
+    const response = await apiClient.post<{
+      title: string
+      insight_id: string
+      insight_type: string
+    }>(`/sources/${sourceId}/article`, data)
+    return response.data
+  },
+
   // Messaging with streaming
   sendMessage: (sourceId: string, sessionId: string, data: SendMessageRequest) => {
     // Get auth token using the same logic as apiClient interceptor

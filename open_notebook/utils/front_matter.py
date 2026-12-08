@@ -101,3 +101,46 @@ def split_leading_front_matter(text: str) -> FrontMatterSplit:
         cursor = next_start
 
     return FrontMatterSplit(text=text, start=0, found=False)
+
+
+def read_front_matter_title(text: str) -> str | None:
+    """Return the ``title`` field from a leading YAML block, if it has one.
+
+    The stored text is not modified, and this does not change what embedding
+    strips. A missing block or a blank title returns ``None``. Double-quoted
+    values are unescaped; anything else is the text after ``title:``.
+    """
+    split = split_leading_front_matter(text)
+    if not split.found:
+        return None
+    block = text[: split.start]
+    for line in block.splitlines():
+        if not line.startswith("title:"):
+            continue
+        raw = line[len("title:") :].strip()
+        title = _unquote_scalar(raw).strip()
+        return title or None
+    return None
+
+
+def _unquote_scalar(value: str) -> str:
+    if len(value) < 2 or value[0] != value[-1] or value[0] not in {'"', "'"}:
+        return value
+    inner = value[1:-1]
+    if value[0] == "'":
+        return inner.replace("''", "'")
+    chars: list[str] = []
+    index = 0
+    while index < len(inner):
+        if inner[index] == "\\" and index + 1 < len(inner):
+            escaped = inner[index + 1]
+            chars.append(
+                {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}.get(
+                    escaped, escaped
+                )
+            )
+            index += 2
+            continue
+        chars.append(inner[index])
+        index += 1
+    return "".join(chars)

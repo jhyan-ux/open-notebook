@@ -17,6 +17,7 @@ from open_notebook.exceptions import (
     NotFoundError,
     OpenNotebookError,
 )
+from open_notebook.utils.front_matter import read_front_matter_title
 
 # Retry budget for SurrealDB transaction conflicts when deleting a source
 SOURCE_DELETE_MAX_ATTEMPTS = 3
@@ -406,8 +407,11 @@ class SourceInsight(ObjectModel):
 
     async def save_as_note(self, notebook_id: Optional[str] = None) -> Any:
         source = await self.get_source()
+        # An article insight keeps its front matter in the note. The note
+        # title is that article title when the block has one.
+        article_title = read_front_matter_title(self.content or "")
         note = Note(
-            title=f"{self.insight_type} from source {source.title}",
+            title=article_title or f"{self.insight_type} from source {source.title}",
             content=self.content,
             note_type="ai",
         )

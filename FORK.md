@@ -32,6 +32,9 @@
 - `open_notebook/utils/front_matter.py`（新增）：识别文首 YAML front matter。没有结束行就当普通正文。
 - `commands/embedding_commands.py`：`embed_note` 只嵌入正文，不改库里的笔记。正文为空就把 `note.embedding` 写成空。`embed_source` 仅在 `full_text` 以同一块开头时去掉它，不改 `full_text`。
 - `tests/test_front_matter.py`、`tests/test_embed_front_matter.py`（新增）：剥离、嵌入收到的是正文、来源、以及只重算笔记的重建。
+- `open_notebook/articles.py`、`prompts/article/system.jinja`、`api/routers/articles.py`（新增）：从来源和来源聊天写网站文章，存成这条来源的洞察。`api/main.py` 多注册一行这个路由。
+- `frontend/src/app/(dashboard)/sources/[id]/page.tsx`、`frontend/src/components/sources/ChatPanel.tsx`：来源聊天里有「生成文章」按钮。文案在 `fork-strings.ts`，不改 `locales/`。
+- `open_notebook/domain/notebook.py`：洞察存成笔记时，如果正文开头的 YAML 里有 `title`，笔记标题用它。正文原样保留，包括 front matter。
 
 ## 同步上游
 
@@ -173,3 +176,19 @@ docker exec "$CONTAINER" \
 这次不要打开 `include_sources`，除非你也想重算全部来源。带 front matter 的来源要等下一次 `embed_source`（或一次包含来源的重建）才会去掉文首。
 
 块向量只为当前这一页的文档加载。更细的英文说明在 [api-reference.md](docs/7-DEVELOPMENT/api-reference.md#stored-embeddings)。
+
+## 从来源聊天生成文章
+
+来源页右侧聊天下面有「生成文章」。它读取这条来源的全文和当前聊天，按一个「转换」的 prompt 写网站文章，存成这条来源的洞察（和跑一次转换一样出现在洞察列表里）。聊天本身没有工具调用：来源聊天图只调一次模型，经 Esperanto 接到的模型也不都支持 `bind_tools`，所以这里是按钮加 `POST /api/sources/{source_id}/article`，聊天照常可用。在输入框里打的字会当作这一次的额外要求，不会发成一条聊天消息；框是空的就只用来源和已有对话。
+
+写完后在左侧洞察里打开它，用已有的「保存为笔记」，选一个笔记本。笔记正文是整篇文章，含文首 YAML。笔记标题是 YAML 里的 `title`。同步服务从笔记正文解析 front matter。
+
+`publish`、`pinned`、`graph` 和日期（上海时区的 `YYYY-MM-DD`）由程序填写，不让模型填。标签由模型给出，再规范成小写英文、词与词用连字符，只留 `a-z`、`0-9` 和 `-`。非英文会被去掉。最后必须是 3 到 6 个，例如 `tag: ai, hardware, product-thinking`。拼起来超过 80 个字符就从末尾删到 3 个。不足 3 个会再问模型一次，还不够就不保存。
+
+写作要求来自已有的转换。默认找名字是 `Article Draft` 的那一条（生产环境 id 是 `transformation:f0nxapvr4lfmx3sjkkt4`，标题是「文章草稿」）。要换一条，在 `open_notebook` 容器上设环境变量后再重启 API：
+
+| 变量 | 说明 |
+|---|---|
+| `ARTICLE_TRANSFORMATION` | 转换的 **name** 或 **id**。没设时是 `Article Draft`。也可以写标题，例如 `文章草稿` |
+
+转换的 prompt 就是写作规则。不知道的事实按那条 prompt 里的要求写 TBD，不要在代码里另写一套。改 prompt 之后不用改代码，但 prompt 模板有缓存，改完要重启 API。洞察的向量仍走原来的 `embed_insight`，worker 要在跑；文章正文（含 front matter）原样入库，不会在保存前剥掉 front matter。笔记向量仍然按 PR #7 的规则，嵌入时不包含文首 YAML。
