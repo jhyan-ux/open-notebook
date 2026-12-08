@@ -163,7 +163,67 @@ def test_forwards_only_the_whitelist_query(client, brain):
     assert query["notebook"] == ["网站文章", "Voice inbox"]
     assert "url" not in query
     assert "path" not in query
+    assert "level" not in query
     assert "evil.example" not in seen["query"]
+
+
+def test_forwards_level_doc_and_chunk(client, brain):
+    chunk = client.get(
+        "/api/brain/graph",
+        params={"level": "chunk", "min_score": "0.5"},
+    )
+    assert chunk.status_code == 200
+    body = chunk.json()
+    ids = [node["id"] for node in body["nodes"]]
+    assert "chunk:note:alpha" in ids
+    assert "chunk:source_embedding:c1" in ids
+    assert body["tau"] == 0.72
+    assert body["top_k"] == 8
+    similar = next(edge for edge in body["edges"] if edge["type"] == "similar")
+    assert similar["kind"] == "related"
+    assert similar["score"] == 0.77
+    assert similar["source_doc"] == "note:alpha"
+    assert similar["target_doc"] == "source:beta"
+    assert "status" not in similar
+    belongs = next(edge for edge in body["edges"] if edge["type"] == "belongs_to")
+    assert "score" not in belongs
+    assert "status" not in belongs
+    query = parse_qs(brain.seen[-1]["query"])
+    assert query["level"] == ["chunk"]
+    assert query["min_score"] == ["0.5"]
+
+    doc = client.get("/api/brain/graph", params={"level": "doc"})
+    assert doc.status_code == 200
+    assert doc.json()["nodes"][0]["id"] == "note:alpha"
+    assert parse_qs(brain.seen[-1]["query"])["level"] == ["doc"]
+
+    padded = client.get("/api/brain/graph", params={"level": " chunk "})
+    assert padded.status_code == 200
+    assert parse_qs(brain.seen[-1]["query"])["level"] == ["chunk"]
+
+
+def test_blank_level_is_omitted(client, brain):
+    response = client.get("/api/brain/graph", params={"level": "  "})
+    assert response.status_code == 200
+    assert response.json()["nodes"][0]["id"] == "note:alpha"
+    assert "level" not in parse_qs(brain.seen[-1]["query"])
+
+
+def test_invalid_level_is_not_forwarded(client, brain):
+    for level in ("token", "DOC", "document", "chunk,doc"):
+        response = client.get("/api/brain/graph", params={"level": level})
+        assert response.status_code == 400, level
+        assert response.json()["code"] == "invalid_query"
+    assert brain.seen == []
+
+
+def test_chunk_edge_status_is_not_forwarded(client, brain):
+    response = client.post(
+        "/api/brain/graph/edges/chunk:note:alpha/chunk:source_embedding:c1/status",
+        json={"status": "accepted"},
+    )
+    assert response.status_code == 404
+    assert brain.seen == []
 
 
 def test_invalid_query_is_not_forwarded(client, brain):

@@ -11,7 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 
 def sample_graph() -> dict[str, Any]:
@@ -46,6 +46,94 @@ def sample_graph() -> dict[str, Any]:
         ],
         "generated_at": "2026-12-07T12:00:00Z",
         "stale": False,
+    }
+
+
+def sample_chunk_graph() -> dict[str, Any]:
+    """Chunk-level snapshot: chunk nodes, document anchors, belongs_to, similar."""
+    return {
+        "nodes": [
+            {
+                "id": "chunk:note:alpha",
+                "kind": "chunk",
+                "chunk_id": "note:alpha",
+                "doc_id": "note:alpha",
+                "doc_kind": "note",
+                "doc_title": "笔记甲",
+                "notebook": "网站文章",
+                "order": 0,
+                "char_start": 0,
+                "char_end": 18,
+                "chars": 18,
+                "text_preview": "笔记里也在说同步",
+                "degree": 1,
+                "updated": "2026-12-08T00:00:00Z",
+            },
+            {
+                "id": "chunk:source_embedding:c1",
+                "kind": "chunk",
+                "chunk_id": "source_embedding:c1",
+                "doc_id": "source:beta",
+                "doc_kind": "source",
+                "doc_title": "语音乙",
+                "notebook": "Voice inbox",
+                "order": 3,
+                "char_start": 12,
+                "char_end": 24,
+                "chars": 12,
+                "text_preview": "第一段在说同步",
+                "degree": 1,
+                "updated": "2026-12-08T00:00:00Z",
+            },
+            {
+                "id": "note:alpha",
+                "kind": "note",
+                "title": "笔记甲",
+                "notebook": "网站文章",
+                "degree": 1,
+                "chunk_count": 1,
+                "has_vectors": True,
+                "updated": "2026-12-08T00:00:00Z",
+            },
+            {
+                "id": "source:beta",
+                "kind": "source",
+                "title": "语音乙",
+                "notebook": "Voice inbox",
+                "degree": 1,
+                "chunk_count": 1,
+                "has_vectors": True,
+                "updated": "2026-12-08T00:00:00Z",
+            },
+        ],
+        "edges": [
+            {
+                "source": "chunk:note:alpha",
+                "target": "note:alpha",
+                "type": "belongs_to",
+            },
+            {
+                "source": "chunk:source_embedding:c1",
+                "target": "source:beta",
+                "type": "belongs_to",
+            },
+            {
+                "source": "chunk:note:alpha",
+                "target": "chunk:source_embedding:c1",
+                "type": "similar",
+                "kind": "related",
+                "score": 0.77,
+                "source_doc": "note:alpha",
+                "target_doc": "source:beta",
+            },
+        ],
+        "doc_edges": [],
+        "counts": {"nodes": 4, "edges": 3},
+        "tau": 0.72,
+        "top_k": 8,
+        "generated_at": "2026-12-08T00:00:00Z",
+        "stale": False,
+        "missing_vectors": [],
     }
 
 
@@ -174,7 +262,11 @@ class _Handler(BaseHTTPRequestHandler):
                     {"error": "upstream failed", "code": "boom"},
                 )
                 return
-            payload = json.loads(json.dumps(server.graph))
+            level = parse_qs(urlparse(self.path).query).get("level", [None])[0]
+            if level == "chunk":
+                payload = sample_chunk_graph()
+            else:
+                payload = json.loads(json.dumps(server.graph))
             if server.leak_token:
                 payload["leak"] = server.token
         self._send_json(200, payload)

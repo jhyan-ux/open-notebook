@@ -13,6 +13,8 @@ describe('forkLocale', () => {
     expect(forkText('zh-CN', 'syncNav')).toBe('同步')
     expect(forkText('zh-CN', 'graphNav')).toBe('知识图谱')
     expect(forkText('zh-CN', 'graphFilterPending')).toBe('仅看待确认')
+    expect(forkText('zh-CN', 'graphLevelChunk')).toBe('块级')
+    expect(forkText('zh-CN', 'graphLevelDoc')).toBe('文档级')
     expect(forkText('zh-CN', 'graphActionHint')).toContain('不改笔记')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('publish: true')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('source 不会同步')

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   applyEdgeStatus,
+  chunkHeading,
   edgeColorVar,
   edgeHasArrow,
   edgeIsDashed,
@@ -10,7 +11,9 @@ import {
   fitTransform,
   kindRingVar,
   layoutNodes,
+  linkDistance,
   modalForNode,
+  nodeFillVar,
   nodeRadius,
   notebookColorVar,
   parseGraph,
@@ -59,6 +62,86 @@ describe('parseGraph', () => {
     })
     expect(kept.edges[0]).toMatchObject({ kind: 'related', status: 'suggested', score: 0.5 })
   })
+
+  it('keeps chunk nodes, document anchors, and chunk edges', () => {
+    const parsed = parseGraph({
+      nodes: [
+        {
+          id: 'chunk:note:alpha',
+          kind: 'chunk',
+          chunk_id: 'note:alpha',
+          doc_id: 'note:alpha',
+          doc_kind: 'note',
+          doc_title: '笔记甲',
+          notebook: '网站文章',
+          order: 0,
+          chars: 18,
+          text_preview: '笔记里也在说同步',
+          degree: 1,
+          updated: '2026-12-08T00:00:00Z',
+        },
+        {
+          id: 'chunk:source_embedding:c1',
+          kind: 'chunk',
+          chunk_id: 'source_embedding:c1',
+          doc_id: 'source:beta',
+          doc_kind: 'source',
+          doc_title: '语音乙',
+          notebook: 'Voice inbox',
+          order: 3,
+          chars: 12,
+          text_preview: '第一段在说同步',
+          degree: 1,
+        },
+        { id: 'note:alpha', kind: 'note', title: '笔记甲', notebook: '网站文章', degree: 1 },
+        { id: 'source:beta', kind: 'source', title: '语音乙', notebook: 'Voice inbox', degree: 1 },
+        { id: 'chunk:../secret', kind: 'chunk', title: 'nope' },
+      ],
+      edges: [
+        { source: 'chunk:note:alpha', target: 'note:alpha', type: 'belongs_to' },
+        { source: 'chunk:source_embedding:c1', target: 'source:beta', type: 'belongs_to' },
+        {
+          source: 'chunk:note:alpha',
+          target: 'chunk:source_embedding:c1',
+          type: 'similar',
+          kind: 'related',
+          score: 0.77,
+          source_doc: 'note:alpha',
+          target_doc: 'source:beta',
+        },
+        { source: 'chunk:note:alpha', target: 'chunk:missing', type: 'similar', score: 0.9 },
+      ],
+      generated_at: '2026-12-08T00:00:00Z',
+      stale: false,
+      tau: 0.72,
+    })
+    expect(parsed.nodes.map((node) => node.id)).toEqual([
+      'chunk:note:alpha',
+      'chunk:source_embedding:c1',
+      'note:alpha',
+      'source:beta',
+    ])
+    expect(parsed.nodes[0]).toMatchObject({
+      kind: 'chunk',
+      chunk_id: 'note:alpha',
+      doc_id: 'note:alpha',
+      doc_kind: 'note',
+      doc_title: '笔记甲',
+      notebook: '网站文章',
+      order: 0,
+      chars: 18,
+      text_preview: '笔记里也在说同步',
+    })
+    expect(parsed.nodes[2]).toMatchObject({ kind: 'note', title: '笔记甲' })
+    expect(parsed.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to', 'similar'])
+    expect(parsed.edges[0]).toMatchObject({ kind: 'belongs_to', score: 0, status: 'suggested' })
+    expect(parsed.edges[2]).toMatchObject({
+      kind: 'related',
+      score: 0.77,
+      source_doc: 'note:alpha',
+      target_doc: 'source:beta',
+    })
+  })
 })
 
 describe('filterGraph', () => {
@@ -106,6 +189,72 @@ describe('filterGraph', () => {
     })
     expect(contradictions.edges.map((edge) => edge.kind)).toEqual(['contradicts'])
   })
+
+  it('keeps belongs_to links and filters similar links by kind, score, and notebook', () => {
+    const parsed = parseGraph({
+      nodes: [
+        {
+          id: 'chunk:note:alpha',
+          kind: 'chunk',
+          doc_id: 'note:alpha',
+          doc_kind: 'note',
+          doc_title: 'Alpha',
+          notebook: 'Site',
+          order: 1,
+          text_preview: 'alpha',
+          degree: 1,
+        },
+        {
+          id: 'chunk:source_embedding:c1',
+          kind: 'chunk',
+          doc_id: 'source:beta',
+          doc_kind: 'source',
+          doc_title: 'Clip',
+          notebook: 'Voice',
+          order: 0,
+          text_preview: 'clip',
+          degree: 1,
+        },
+        { id: 'note:alpha', kind: 'note', title: 'Alpha', notebook: 'Site', degree: 1 },
+        { id: 'source:beta', kind: 'source', title: 'Clip', notebook: 'Voice', degree: 1 },
+      ],
+      edges: [
+        { source: 'chunk:note:alpha', target: 'note:alpha', type: 'belongs_to' },
+        { source: 'chunk:source_embedding:c1', target: 'source:beta', type: 'belongs_to' },
+        {
+          source: 'chunk:note:alpha',
+          target: 'chunk:source_embedding:c1',
+          type: 'similar',
+          kind: 'related',
+          score: 0.4,
+        },
+      ],
+    })
+    const contradictions = filterGraph(parsed, {
+      notebooks: [],
+      kinds: ['contradicts'],
+      minScore: 0.9,
+      pendingOnly: true,
+    })
+    expect(contradictions.edges.map((edge) => edge.type)).toEqual(['belongs_to', 'belongs_to'])
+
+    const pending = filterGraph(parsed, {
+      notebooks: [],
+      kinds: allKinds,
+      minScore: 0,
+      pendingOnly: true,
+    })
+    expect(pending.edges).toHaveLength(3)
+
+    const site = filterGraph(parsed, {
+      notebooks: ['Site'],
+      kinds: allKinds,
+      minScore: 0,
+      pendingOnly: false,
+    })
+    expect(site.nodes.map((node) => node.id)).toEqual(['chunk:note:alpha', 'note:alpha'])
+    expect(site.edges.map((edge) => edge.type)).toEqual(['belongs_to'])
+  })
 })
 
 describe('applyEdgeStatus', () => {
@@ -122,6 +271,16 @@ describe('drawing rules', () => {
     expect(nodeRadius(0)).toBeLessThan(nodeRadius(4))
     expect(nodeRadius(4)).toBeLessThan(nodeRadius(16))
     expect(nodeRadius(10_000)).toBe(28)
+    expect(nodeRadius(100, 'chunk')).toBeLessThan(nodeRadius(0, 'note'))
+    expect(nodeRadius(100, 'chunk')).toBe(nodeRadius(0, 'chunk'))
+    expect(kindRingVar('chunk')).toBe('--ink-faint')
+    expect(linkDistance({ type: 'belongs_to' })).toBe(40)
+    expect(linkDistance({ type: 'similar' })).toBe(140)
+    expect(linkDistance({})).toBe(96)
+    const shared = nodeFillVar({ id: 'chunk:a', kind: 'chunk', notebook: 'Site', doc_id: 'note:alpha' })
+    expect(nodeFillVar({ id: 'chunk:b', kind: 'chunk', notebook: 'Voice', doc_id: 'note:alpha' })).toBe(shared)
+    expect(nodeFillVar({ id: 'note:alpha', kind: 'note', notebook: 'Site' })).toBe(notebookColorVar('Site'))
+    expect(chunkHeading({ id: 'chunk:a', doc_title: 'Alpha', order: 2 })).toBe('Alpha · #2')
     expect(edgeWidth(1)).toBeGreaterThan(edgeWidth(0))
     expect(edgeIsDashed('suggested')).toBe(true)
     expect(edgeIsDashed('accepted')).toBe(false)
@@ -187,5 +346,50 @@ describe('modalForNode', () => {
     expect(modalForNode({ id: 'note:n1', kind: 'note' })).toEqual({ type: 'note', id: 'note:n1' })
     expect(modalForNode({ id: 'source:s1', kind: 'source' })).toEqual({ type: 'source', id: 'source:s1' })
     expect(modalForNode({ id: 'insight:x', kind: 'insight' })).toBeNull()
+    expect(
+      modalForNode({ id: 'chunk:note:alpha', kind: 'chunk', doc_id: 'note:alpha', doc_kind: 'note' }),
+    ).toEqual({ type: 'note', id: 'note:alpha' })
+    expect(
+      modalForNode({
+        id: 'chunk:source_embedding:c1',
+        kind: 'chunk',
+        doc_id: 'source:beta',
+        doc_kind: 'source',
+      }),
+    ).toEqual({ type: 'source', id: 'source:beta' })
+    expect(modalForNode({ id: 'chunk:note:alpha', kind: 'chunk' })).toBeNull()
+  })
+})
+
+describe('chunk layout', () => {
+  it('settles a chunk nearer its document than a similar chunk', () => {
+    const distance = (
+      positions: Map<string, { x: number; y: number }>,
+      left: string,
+      right: string,
+    ) => {
+      const a = positions.get(left)
+      const b = positions.get(right)
+      return Math.hypot((a?.x ?? 0) - (b?.x ?? 0), (a?.y ?? 0) - (b?.y ?? 0))
+    }
+    const near = layoutNodes(
+      [
+        { id: 'chunk:a', degree: 1, kind: 'chunk' },
+        { id: 'note:a', degree: 1, kind: 'note' },
+      ],
+      [{ source: 'chunk:a', target: 'note:a', type: 'belongs_to' }],
+      640,
+      480,
+    )
+    const far = layoutNodes(
+      [
+        { id: 'chunk:a', degree: 1, kind: 'chunk' },
+        { id: 'chunk:b', degree: 1, kind: 'chunk' },
+      ],
+      [{ source: 'chunk:a', target: 'chunk:b', type: 'similar' }],
+      640,
+      480,
+    )
+    expect(distance(near, 'chunk:a', 'note:a')).toBeLessThan(distance(far, 'chunk:a', 'chunk:b'))
   })
 })

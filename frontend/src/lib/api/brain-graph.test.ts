@@ -27,6 +27,12 @@ describe('graphQuery', () => {
     expect(graphQuery()).toBeUndefined()
     expect(graphQuery({ minScore: 0, kinds: ['related', 'contradicts', 'extends'], notebooks: [] })).toBeUndefined()
     expect(graphQuery({ kinds: ['secret' as 'related'], notebooks: ['  '] })).toBeUndefined()
+    expect(graphQuery({ level: 'chunk' })).toEqual({ level: 'chunk' })
+    expect(graphQuery({ level: 'doc', minScore: 0.4 })).toEqual({ min_score: '0.4', level: 'doc' })
+    expect(
+      graphQuery({ level: 'chunk', kinds: ['related', 'contradicts', 'extends'], notebooks: [] }),
+    ).toEqual({ level: 'chunk' })
+    expect(graphQuery({ level: 'secret' as 'doc' })).toBeUndefined()
   })
 })
 

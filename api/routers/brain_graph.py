@@ -1,6 +1,8 @@
 """Proxy the fork's graph page to the internal brain-sync API.
 
 ``GET /api/brain/graph`` forwards to ``$BRAIN_GRAPH_URL/graph``.
+The query may include ``min_score``, ``kinds``, ``notebook``, and
+``level`` (``doc`` or ``chunk``). Any other ``level`` is rejected here.
 ``POST /api/brain/graph/edges/{a}/{b}/status`` forwards to
 ``/edges/{a}/{b}/status``. Nothing else is forwarded: the host comes only
 from ``BRAIN_GRAPH_URL``, and the path is this whitelist.
@@ -142,6 +144,16 @@ def _parse_kinds(raw: str | None) -> str | None | bool:
     return ",".join(chosen)
 
 
+def _parse_level(raw: str | None) -> str | None | bool:
+    """Return ``doc`` or ``chunk``, None when omitted, or False when invalid."""
+    if raw is None or raw.strip() == "":
+        return None
+    text = raw.strip()
+    if text not in ("doc", "chunk"):
+        return False
+    return text
+
+
 def _parse_notebooks(values: list[str] | None) -> list[str] | None | bool:
     """Return notebook names, None when omitted, or False when invalid."""
     if not values:
@@ -161,12 +173,21 @@ def _parse_notebooks(values: list[str] | None) -> list[str] | None | bool:
 
 
 def _graph_query(
-    min_score: str | None, kinds: str | None, notebooks: list[str] | None
+    min_score: str | None,
+    kinds: str | None,
+    notebooks: list[str] | None,
+    level: str | None,
 ) -> dict[str, str | list[str]] | None | JSONResponse:
     score = _parse_score(min_score)
     kind_list = _parse_kinds(kinds)
     notebook_list = _parse_notebooks(notebooks)
-    if score is False or kind_list is False or notebook_list is False:
+    parsed_level = _parse_level(level)
+    if (
+        score is False
+        or kind_list is False
+        or notebook_list is False
+        or parsed_level is False
+    ):
         return _invalid_query()
     params: dict[str, str | list[str]] = {}
     if isinstance(score, float):
@@ -175,6 +196,8 @@ def _graph_query(
         params["kinds"] = kind_list
     if isinstance(notebook_list, list):
         params["notebook"] = notebook_list
+    if isinstance(parsed_level, str):
+        params["level"] = parsed_level
     return params or None
 
 
@@ -251,8 +274,9 @@ async def graph_snapshot(
     min_score: str | None = Query(default=None),
     kinds: str | None = Query(default=None),
     notebook: list[str] | None = Query(default=None),
+    level: str | None = Query(default=None),
 ) -> Response:
-    params = _graph_query(min_score, kinds, notebook)
+    params = _graph_query(min_score, kinds, notebook, level)
     if isinstance(params, JSONResponse):
         return params
     return await _proxy("GET", "graph", params=params)
