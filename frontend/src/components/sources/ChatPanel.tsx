@@ -23,6 +23,7 @@ import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { toast } from 'sonner'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import { useModelDefaults } from '@/lib/hooks/use-models'
+import { forkText } from '@/lib/fork-strings'
 
 interface NotebookContextStats {
   sourcesInsights: number
@@ -55,6 +56,9 @@ interface ChatPanelProps {
   notebookContextStats?: NotebookContextStats
   // Notebook ID for saving notes
   notebookId?: string
+  // Source chat only. Text in the composer is extra writing instructions.
+  onGenerateArticle?: (instructions: string) => Promise<void>
+  generatingArticle?: boolean
 }
 
 export function ChatPanel({
@@ -74,7 +78,9 @@ export function ChatPanel({
   title,
   contextType = 'source',
   notebookContextStats,
-  notebookId
+  notebookId,
+  onGenerateArticle,
+  generatingArticle = false,
 }: ChatPanelProps) {
   const { t } = useTranslation()
   const [sessionManagerOpen, setSessionManagerOpen] = useState(false)
@@ -224,6 +230,8 @@ export function ChatPanel({
           isStreaming={isStreaming}
           modelOverride={modelOverride}
           onModelChange={onModelChange}
+          onGenerateArticle={onGenerateArticle}
+          generatingArticle={generatingArticle}
         />
       </CardContent>
     </Card>
@@ -239,15 +247,19 @@ interface ChatComposerProps {
   isStreaming: boolean
   modelOverride?: string
   onModelChange?: (model?: string) => void
+  onGenerateArticle?: (instructions: string) => Promise<void>
+  generatingArticle?: boolean
 }
 
 function ChatComposer({
   onSendMessage,
   isStreaming,
   modelOverride,
-  onModelChange
+  onModelChange,
+  onGenerateArticle,
+  generatingArticle = false,
 }: ChatComposerProps) {
-  const { t } = useTranslation()
+  const { t, language } = useTranslation()
   const chatInputId = useId()
   const [input, setInput] = useState('')
 
@@ -266,6 +278,17 @@ function ChatComposer({
       if (!sent) {
         setInput(currentInput => currentInput || message)
       }
+    }
+  }
+
+  const handleGenerate = async () => {
+    if (!onGenerateArticle || isStreaming || generatingArticle) return
+    const instructions = input.trim()
+    try {
+      await onGenerateArticle(instructions)
+      setInput('')
+    } catch {
+      // The page shows the error. Keep the instructions in the box.
     }
   }
 
@@ -300,6 +323,21 @@ function ChatComposer({
 
       {noChatModel && (
         <p className="text-xs text-muted-foreground" role="status">{t('chat.noChatModel')}</p>
+      )}
+
+      {onGenerateArticle && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-full"
+          onClick={handleGenerate}
+          disabled={isStreaming || generatingArticle}
+        >
+          {generatingArticle
+            ? forkText(language, 'articleGenerating')
+            : forkText(language, 'articleGenerate')}
+        </Button>
       )}
 
       <div className="flex gap-2 items-end min-w-0">

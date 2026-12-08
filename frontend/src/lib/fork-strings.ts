@@ -163,6 +163,10 @@ const en = {
   graphLegendDashed: 'Dashed lines are still suggestions.',
   graphLegendContradicts: 'Red is reserved for contradictions.',
   graphLegendExtends: 'Arrows are reserved for extensions.',
+  articleGenerate: 'Generate article',
+  articleGenerating: 'Writing the article…',
+  articleSaved: 'Saved "{title}" as a source insight. Open it, then choose a notebook to save the note.',
+  articleFailed: 'The article could not be written',
 } as const
 
 const zh = {
@@ -321,6 +325,10 @@ const zh = {
   graphLegendDashed: '虚线是还没确认的建议。',
   graphLegendContradicts: '红色留给矛盾。',
   graphLegendExtends: '箭头留给延伸。',
+  articleGenerate: '生成文章',
+  articleGenerating: '正在写文章…',
+  articleSaved: '已把「{title}」存成这条来源的洞察。打开它，再选一个笔记本存成笔记。',
+  articleFailed: '文章没有写成',
 } as const satisfies { [K in keyof typeof en]: string }
 
 const STRINGS = { zh, en }

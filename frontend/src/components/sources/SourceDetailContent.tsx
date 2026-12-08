@@ -74,6 +74,8 @@ interface SourceDetailContentProps {
   showChatButton?: boolean
   onChatClick?: () => void
   onClose?: () => void
+  // Bump after a new insight is written outside this panel (the article button).
+  insightsRefreshKey?: number
 }
 
 const safeExternalHref = (url: string | null | undefined): string | null => {
@@ -99,7 +101,8 @@ function SourceDetailContentInner({
   sourceId,
   showChatButton = false,
   onChatClick,
-  onClose
+  onClose,
+  insightsRefreshKey = 0,
 }: SourceDetailContentProps) {
   const { t, language } = useTranslation()
   const queryClient = useQueryClient()
@@ -158,6 +161,11 @@ function SourceDetailContentInner({
       void fetchTransformations()
     }
   }, [fetchInsights, fetchTransformations, sourceId])
+
+  useEffect(() => {
+    if (!insightsRefreshKey) return
+    void fetchInsights()
+  }, [insightsRefreshKey, fetchInsights])
 
   useEffect(() => () => insightPollingRef.current?.abort(), [])
 

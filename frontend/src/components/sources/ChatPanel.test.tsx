@@ -193,6 +193,52 @@ describe('ChatPanel composer', () => {
   })
 })
 
+describe('ChatPanel generate article', () => {
+  beforeEach(() => {
+    window.HTMLElement.prototype.scrollIntoView = vi.fn()
+    modelDefaults.current = { default_chat_model: 'model:chat' }
+  })
+
+  it('writes an article from the composer text and clears it', async () => {
+    const onGenerateArticle = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatPanel
+        messages={[]}
+        isStreaming={false}
+        contextIndicators={null}
+        onSendMessage={vi.fn()}
+        onGenerateArticle={onGenerateArticle}
+      />
+    )
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '  更短一点  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Generate article' }))
+
+    await waitFor(() => {
+      expect(onGenerateArticle).toHaveBeenCalledWith('更短一点')
+    })
+    expect(screen.getByRole('textbox')).toHaveValue('')
+  })
+
+  it('is hidden until the source page wires it, and waits while a reply is streaming', () => {
+    const { rerender } = render(
+      <ChatPanel messages={[]} isStreaming={false} contextIndicators={null} onSendMessage={vi.fn()} />
+    )
+    expect(screen.queryByRole('button', { name: 'Generate article' })).not.toBeInTheDocument()
+
+    rerender(
+      <ChatPanel
+        messages={[]}
+        isStreaming={true}
+        contextIndicators={null}
+        onSendMessage={vi.fn()}
+        onGenerateArticle={vi.fn()}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Generate article' })).toBeDisabled()
+  })
+})
+
 describe('ChatPanel sessions button', () => {
   beforeEach(() => {
     window.HTMLElement.prototype.scrollIntoView = vi.fn()

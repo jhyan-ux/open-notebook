@@ -8,6 +8,8 @@ describe('forkLocale', () => {
     expect(forkLocale('zh-TW')).toBe('zh')
     expect(forkLocale('zh')).toBe('zh')
     expect(forkText('zh-CN', 'nav')).toBe('语音')
+    expect(forkText('zh-CN', 'articleGenerate')).toBe('生成文章')
+    expect(forkText('en-US', 'articleGenerate')).toBe('Generate article')
     expect(forkText('zh-CN', 'syncNav')).toBe('同步')
     expect(forkText('zh-CN', 'graphNav')).toBe('知识图谱')
     expect(forkText('zh-CN', 'graphFilterPending')).toBe('仅看待确认')
