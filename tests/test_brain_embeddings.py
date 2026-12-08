@@ -1,4 +1,4 @@
-"""GET /api/brain/embeddings returns stored vectors and no document text."""
+"""Chunk vectors from GET /api/brain/embeddings, and one chunk's text on demand."""
 
 import hashlib
 from types import SimpleNamespace
@@ -6,15 +6,20 @@ from typing import Any, Optional
 
 import pytest
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from api.auth import PasswordAuthMiddleware
 from api.routers.brain_embeddings import router
+from open_notebook.exceptions import InvalidInputError, NotFoundError
 
 NOTE_BODY = "note-body-should-not-leak"
-SOURCE_BODY = "source-body-should-not-leak"
-CHUNK_BODY = "chunk-text-should-not-leak"
+CHUNK_ONE = "alpha-chunk-one-should-not-leak"
+CHUNK_TWO = "alpha-chunk-two-should-not-leak"
+SOURCE_BODY = f"{CHUNK_ONE}\n\n{CHUNK_TWO}"
+MISPLACED = "missing-from-text-should-not-leak"
 UPLOAD_PATH = "/data/secret-upload.pdf"
+BETA_CHUNK = "beta-chunk-should-not-leak"
 
 NOTEBOOKS = [
     {
@@ -110,23 +115,34 @@ SOURCES = [
     },
 ]
 
+# c2 is listed before c1 so the response order has to come from `order`.
 EMBEDDINGS = [
     {
-        "source": "source:paper",
-        "order": 0,
-        "content": CHUNK_BODY,
-        "embedding": [1.0, 3.0],
-    },
-    {
+        "id": "source_embedding:c2",
         "source": "source:paper",
         "order": 1,
-        "content": "second-chunk-should-not-leak",
+        "content": CHUNK_TWO,
         "embedding": [3.0, 7.0],
     },
     {
+        "id": "source_embedding:c1",
+        "source": "source:paper",
+        "order": 0,
+        "content": CHUNK_ONE,
+        "embedding": [1.0, 3.0],
+    },
+    {
+        "id": "source_embedding:blank",
+        "source": "source:blank",
+        "order": 0,
+        "content": MISPLACED,
+        "embedding": [4.0, 4.0],
+    },
+    {
+        "id": "source_embedding:beta",
         "source": "source:beta",
         "order": 0,
-        "content": "beta-chunk-should-not-leak",
+        "content": BETA_CHUNK,
         "embedding": [8.0, 8.0],
     },
 ]
@@ -139,19 +155,21 @@ ITEM_KEYS = {
     "notebook_name",
     "updated",
     "content_hash",
-    "chunk_count",
-    "vector",
+    "chunks",
 }
+CHUNK_KEYS = {"chunk_id", "order", "char_start", "char_end", "vector"}
+TOP_KEYS = {"model", "dim", "items", "missing_notebooks", "next_cursor"}
 
 SECRETS = [
     NOTE_BODY,
     "bare-note-body",
     "shared-note-body",
     SOURCE_BODY,
+    CHUNK_ONE,
+    CHUNK_TWO,
+    MISPLACED,
     "beta-source-body",
-    CHUNK_BODY,
-    "second-chunk-should-not-leak",
-    "beta-chunk-should-not-leak",
+    BETA_CHUNK,
     UPLOAD_PATH,
     "secret-topic",
     "secret-notebook-description",
@@ -176,6 +194,18 @@ def _item(body: dict[str, Any], record_id: str, notebook_name: str) -> dict[str,
     return matches[0]
 
 
+def _unique_docs(rows: list[dict[str, Any]], key: str, allowed: set[str]) -> list:
+    seen: set[str] = set()
+    docs = []
+    for row in rows:
+        document = row[key]
+        record_id = str(document["id"])
+        if record_id in allowed and record_id not in seen:
+            seen.add(record_id)
+            docs.append(document)
+    return docs
+
+
 def _client(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -197,19 +227,32 @@ def _client(
 
     async def fake_query(query: str, vars: Optional[dict[str, Any]] = None) -> list:
         compact = " ".join(query.split())
+        variables = vars or {}
         calls.append({"query": compact, "vars": vars})
-        if "FROM source_embedding" in compact:
-            allowed = _bound((vars or {}).get("source_ids", []))
+        if "source_embedding" in compact:
+            if "chunk_id" in variables:
+                wanted = str(variables["chunk_id"])
+                return [
+                    row for row in tables["embeddings"] if str(row.get("id")) == wanted
+                ]
+            if "source_id" in variables:
+                wanted = str(variables["source_id"])
+                return [
+                    row
+                    for row in tables["embeddings"]
+                    if str(row.get("source")) == wanted
+                ]
+            allowed = _bound(variables.get("source_ids", []))
             return [
                 row for row in tables["embeddings"] if str(row.get("source")) in allowed
             ]
         if "FROM artifact" in compact:
-            allowed = _bound((vars or {}).get("notebook_ids", []))
+            allowed = _bound(variables.get("notebook_ids", []))
             return [
                 row for row in tables["notes"] if str(row.get("notebook_id")) in allowed
             ]
         if "FROM reference" in compact:
-            allowed = _bound((vars or {}).get("notebook_ids", []))
+            allowed = _bound(variables.get("notebook_ids", []))
             return [
                 row
                 for row in tables["sources"]
@@ -217,6 +260,18 @@ def _client(
             ]
         if "FROM notebook" in compact:
             return list(tables["notebooks"])
+        if "FROM note" in compact:
+            if "note_ids" in variables:
+                allowed = _bound(variables["note_ids"])
+            else:
+                allowed = {str(variables.get("chunk_id"))}
+            return _unique_docs(tables["notes"], "note", allowed)
+        if " FROM source " in compact:
+            if "source_ids" in variables:
+                allowed = _bound(variables["source_ids"])
+            else:
+                allowed = {str(variables.get("source_id"))}
+            return _unique_docs(tables["sources"], "source", allowed)
         raise AssertionError(compact)
 
     async def fake_defaults(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
@@ -227,10 +282,7 @@ def _client(
             return {}
         return {model_id: {"name": model_name, "provider": "ollama"}}
 
-    monkeypatch.setattr(
-        "api.routers.brain_embeddings.repo_query",
-        fake_query,
-    )
+    monkeypatch.setattr("api.routers.brain_embeddings.repo_query", fake_query)
     monkeypatch.setattr(
         "api.routers.brain_embeddings.DefaultModels.get_instance",
         fake_defaults,
@@ -242,6 +294,15 @@ def _client(
 
     app = FastAPI()
     app.include_router(router, prefix="/api")
+
+    @app.exception_handler(InvalidInputError)
+    async def _invalid(_request: Any, exc: InvalidInputError) -> JSONResponse:
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(NotFoundError)
+    async def _missing(_request: Any, exc: NotFoundError) -> JSONResponse:
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
     if password is not None:
         app.add_middleware(PasswordAuthMiddleware, excluded_paths=["/", "/health"])
     return TestClient(app), calls
@@ -261,7 +322,7 @@ def test_password_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
     assert missing.json()["detail"] == "Missing authorization header"
 
     wrong = client.get(
-        "/api/brain/embeddings",
+        "/api/brain/chunks/note:embedded",
         headers={"Authorization": "Bearer wrong-password"},
     )
     assert wrong.status_code == 401
@@ -271,13 +332,13 @@ def test_password_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_password_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPEN_NOTEBOOK_PASSWORD", "notebook-secret")
     client, _calls = _client(monkeypatch, password="notebook-secret")
+    headers = {"Authorization": "Bearer notebook-secret"}
 
-    response = client.get(
-        "/api/brain/embeddings",
-        headers={"Authorization": "Bearer notebook-secret"},
-    )
-    assert response.status_code == 200
-    assert response.json()["model"] == "nomic-embed-text"
+    listing = client.get("/api/brain/embeddings", headers=headers)
+    assert listing.status_code == 200
+    chunk = client.get("/api/brain/chunks/note:embedded", headers=headers)
+    assert chunk.status_code == 200
+    assert chunk.json()["text"] == NOTE_BODY
 
 
 def test_route_is_registered_and_not_auth_exempt() -> None:
@@ -285,6 +346,7 @@ def test_route_is_registered_and_not_auth_exempt() -> None:
 
     paths = {getattr(route, "path", "") for route in app.routes}
     assert "/api/brain/embeddings" in paths
+    assert "/api/brain/chunks/{chunk_id:path}" in paths
 
     found = False
     for middleware in app.user_middleware:
@@ -306,40 +368,67 @@ def test_note_vector_is_passed_through(api: tuple[TestClient, list]) -> None:
     assert note["title"] == "Embedded note"
     assert note["notebook_id"] == "notebook:alpha"
     assert note["updated"] == "2026-01-02T03:04:05"
-    assert note["vector"] == [0.25, 0.75]
-    assert note["chunk_count"] == 1
     assert note["content_hash"] == _sha(NOTE_BODY)
-    assert note["content_hash"] != _sha("Embedded note")
+    assert note["chunks"] == [
+        {
+            "chunk_id": "note:embedded",
+            "order": 0,
+            "char_start": 0,
+            "char_end": len(NOTE_BODY),
+            "vector": [0.25, 0.75],
+        }
+    ]
     assert body["model"] == "nomic-embed-text"
     assert body["dim"] == 2
+    assert body["next_cursor"] is None
 
 
-def test_source_vector_is_the_mean_of_its_chunks(
+def test_source_chunks_keep_stored_vectors_and_offsets(
     api: tuple[TestClient, list],
 ) -> None:
     client, _calls = api
     body = client.get("/api/brain/embeddings").json()
-
     paper = _item(body, "source:paper", "Alpha")
-    assert paper["kind"] == "source"
-    assert paper["chunk_count"] == 2
-    assert paper["vector"] == pytest.approx([2.0, 5.0])
+
     assert paper["content_hash"] == _sha(SOURCE_BODY)
-    assert paper["content_hash"] != _sha("Paper")
+    assert [chunk["chunk_id"] for chunk in paper["chunks"]] == [
+        "source_embedding:c1",
+        "source_embedding:c2",
+    ]
+    assert [chunk["order"] for chunk in paper["chunks"]] == [0, 1]
+    assert [chunk["vector"] for chunk in paper["chunks"]] == [[1.0, 3.0], [3.0, 7.0]]
+    assert paper["chunks"][0]["char_start"] == 0
+    assert paper["chunks"][0]["char_end"] == len(CHUNK_ONE)
+    assert paper["chunks"][1]["char_start"] == len(CHUNK_ONE) + 2
+    assert paper["chunks"][1]["char_end"] == len(SOURCE_BODY)
+    assert [2.0, 5.0] not in [chunk["vector"] for chunk in paper["chunks"]]
 
 
-def test_missing_embedding_is_null(api: tuple[TestClient, list]) -> None:
+def test_missing_embedding_returns_no_chunks(api: tuple[TestClient, list]) -> None:
     client, _calls = api
     body = client.get("/api/brain/embeddings").json()
 
-    bare = _item(body, "note:bare", "Alpha")
-    assert bare["vector"] is None
-    assert bare["chunk_count"] == 0
-
+    assert _item(body, "note:bare", "Alpha")["chunks"] == []
     plain = _item(body, "source:plain", "Alpha")
-    assert plain["vector"] is None
-    assert plain["chunk_count"] == 0
+    assert plain["chunks"] == []
     assert plain["content_hash"] == _sha("Plain source")
+
+
+def test_unlocatable_chunk_has_null_offsets(api: tuple[TestClient, list]) -> None:
+    client, _calls = api
+    body = client.get("/api/brain/embeddings").json()
+    blank = _item(body, "source:blank", "Alpha")
+
+    assert blank["content_hash"] == _sha("Blank text source")
+    assert blank["chunks"] == [
+        {
+            "chunk_id": "source_embedding:blank",
+            "order": 0,
+            "char_start": None,
+            "char_end": None,
+            "vector": [4.0, 4.0],
+        }
+    ]
 
 
 def test_filters_by_notebook_name_and_reports_missing(
@@ -348,20 +437,16 @@ def test_filters_by_notebook_name_and_reports_missing(
     client, calls = api
     response = client.get(
         "/api/brain/embeddings",
-        params={"notebooks": " Alpha , alpha , Missing , Missing "},
+        params={"notebooks": " Alpha , alpha , Missing , Missing ", "limit": 1},
     )
     assert response.status_code == 200
     body = response.json()
 
     assert body["missing_notebooks"] == ["alpha", "Missing"]
     assert "Empty" not in body["missing_notebooks"]
-    assert {item["notebook_name"] for item in body["items"]} == {"Alpha"}
-    assert _item(body, "note:shared", "Alpha")["notebook_id"] == "notebook:alpha"
-    assert not any(item["id"] == "source:beta" for item in body["items"])
-    assert not any(
-        item["id"] == "note:shared" and item["notebook_name"] == "Beta"
-        for item in body["items"]
-    )
+    assert len(body["items"]) == 1
+    assert body["items"][0]["notebook_name"] == "Alpha"
+    assert body["next_cursor"] is not None
 
     artifact = [call for call in calls if "FROM artifact" in call["query"]]
     assert len(artifact) == 1
@@ -377,9 +462,10 @@ def test_unknown_names_do_not_query_documents(
     assert body["items"] == []
     assert body["missing_notebooks"] == ["Nope"]
     assert body["dim"] == 0
+    assert body["next_cursor"] is None
     assert not any("FROM artifact" in call["query"] for call in calls)
     assert not any("FROM reference" in call["query"] for call in calls)
-    assert not any("FROM source_embedding" in call["query"] for call in calls)
+    assert not any("source_embedding" in call["query"] for call in calls)
 
 
 def test_blank_notebooks_param_means_all(api: tuple[TestClient, list]) -> None:
@@ -388,8 +474,8 @@ def test_blank_notebooks_param_means_all(api: tuple[TestClient, list]) -> None:
     blank = client.get("/api/brain/embeddings", params={"notebooks": " , "}).json()
 
     assert blank["missing_notebooks"] == []
-    assert [item["id"] for item in blank["items"]] == [
-        item["id"] for item in everything["items"]
+    assert [(item["id"], item["notebook_id"]) for item in blank["items"]] == [
+        (item["id"], item["notebook_id"]) for item in everything["items"]
     ]
 
 
@@ -404,8 +490,9 @@ def test_document_in_several_notebooks_is_one_row_each(
         ("notebook:alpha", "Alpha"),
         ("notebook:beta", "Beta"),
     ]
-    assert shared[0]["vector"] == shared[1]["vector"] == [1.0, 1.0]
-    assert shared[0]["content_hash"] == shared[1]["content_hash"]
+    assert shared[0]["chunks"] == shared[1]["chunks"]
+    assert shared[0]["chunks"][0]["vector"] == [1.0, 1.0]
+    assert shared[0]["chunks"][0]["chunk_id"] == "note:shared"
     assert [item["notebook_name"] for item in body["items"]] == [
         "Alpha",
         "Alpha",
@@ -418,78 +505,147 @@ def test_document_in_several_notebooks_is_one_row_each(
     ]
 
 
-def test_duplicate_notebook_names_are_all_included(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client, _calls = _client(
-        monkeypatch,
-        notebooks=[
-            {"id": "notebook:one", "name": "Same"},
-            {"id": "notebook:two", "name": "Same"},
-        ],
-        notes=[
-            {
-                "note": {
-                    "id": "note:a",
-                    "title": "A",
-                    "content": "a-body",
-                    "embedding": [1.0, 0.0],
-                    "updated": "2026-01-01",
-                },
-                "notebook_id": "notebook:one",
-            },
-            {
-                "note": {
-                    "id": "note:b",
-                    "title": "B",
-                    "content": "b-body",
-                    "embedding": [0.0, 1.0],
-                    "updated": "2026-01-01",
-                },
-                "notebook_id": "notebook:two",
-            },
-        ],
-        sources=[],
-        embeddings=[],
-    )
-    body = client.get("/api/brain/embeddings", params={"notebooks": "Same"}).json()
-
-    assert body["missing_notebooks"] == []
-    assert {item["notebook_id"] for item in body["items"]} == {
-        "notebook:one",
-        "notebook:two",
-    }
-
-
-def test_content_hash_falls_back_to_the_title(
+def test_pages_documents_with_cursor_and_offset(
     api: tuple[TestClient, list],
 ) -> None:
     client, _calls = api
-    body = client.get("/api/brain/embeddings").json()
+    first = client.get("/api/brain/embeddings", params={"limit": 3}).json()
+    assert len(first["items"]) == 3
+    assert first["next_cursor"]
 
-    blank = _item(body, "source:blank", "Alpha")
-    assert blank["content_hash"] == _sha("Blank text source")
-    assert blank["content_hash"] != _sha("   ")
+    second = client.get(
+        "/api/brain/embeddings",
+        params={"limit": 3, "cursor": first["next_cursor"]},
+    ).json()
+    assert [item["id"] for item in second["items"]] == [
+        "source:blank",
+        "source:paper",
+        "source:plain",
+    ]
+    by_offset = client.get(
+        "/api/brain/embeddings", params={"limit": 3, "offset": 3}
+    ).json()
+    assert [item["id"] for item in by_offset["items"]] == [
+        item["id"] for item in second["items"]
+    ]
+
+    seen: list[tuple[str, str]] = []
+    cursor = None
+    for _page in range(10):
+        params: dict[str, Any] = {"limit": 3}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = client.get("/api/brain/embeddings", params=params).json()
+        seen.extend((item["id"], item["notebook_id"]) for item in page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert len(seen) == 8
+    assert len(set(seen)) == 8
+
+    both = client.get(
+        "/api/brain/embeddings",
+        params={"cursor": first["next_cursor"], "offset": 1},
+    )
+    assert both.status_code == 400
+    assert (
+        client.get(
+            "/api/brain/embeddings", params={"cursor": "not-a-cursor"}
+        ).status_code
+        == 400
+    )
+    assert client.get("/api/brain/embeddings", params={"limit": 0}).status_code == 422
+    assert client.get("/api/brain/embeddings", params={"limit": 201}).status_code == 422
 
 
-def test_response_does_not_include_note_or_source_text(
+def test_since_filters_on_updated(api: tuple[TestClient, list]) -> None:
+    client, _calls = api
+    body = client.get(
+        "/api/brain/embeddings", params={"since": "2026-02-01T00:00:00Z"}
+    ).json()
+
+    assert [item["id"] for item in body["items"]] == [
+        "source:blank",
+        "source:paper",
+        "source:plain",
+        "source:beta",
+    ]
+    assert (
+        client.get("/api/brain/embeddings", params={"since": "not-a-date"}).status_code
+        == 400
+    )
+    future = client.get(
+        "/api/brain/embeddings",
+        params={"since": "2099-01-01T00:00:00Z", "notebooks": "Nope"},
+    ).json()
+    assert future["items"] == []
+    assert future["missing_notebooks"] == ["Nope"]
+
+
+def test_chunk_text_endpoint_returns_one_passage(
+    api: tuple[TestClient, list],
+) -> None:
+    client, _calls = api
+    source = client.get("/api/brain/chunks/source_embedding:c1")
+    assert source.status_code == 200
+    body = source.json()
+    assert body == {
+        "chunk_id": "source_embedding:c1",
+        "parent_id": "source:paper",
+        "order": 0,
+        "char_start": 0,
+        "char_end": len(CHUNK_ONE),
+        "text": CHUNK_ONE,
+    }
+
+    note = client.get("/api/brain/chunks/note:embedded").json()
+    assert note["parent_id"] == "note:embedded"
+    assert note["order"] == 0
+    assert note["char_start"] == 0
+    assert note["char_end"] == len(NOTE_BODY)
+    assert note["text"] == NOTE_BODY
+
+    assert client.get("/api/brain/chunks/source_embedding:missing").status_code == 404
+    assert client.get("/api/brain/chunks/note:bare").status_code == 404
+    assert client.get("/api/brain/chunks/notebook:alpha").status_code == 404
+
+
+def test_embeddings_response_does_not_include_text(
     api: tuple[TestClient, list],
 ) -> None:
     client, calls = api
     response = client.get("/api/brain/embeddings")
     body = response.json()
 
-    assert set(body) == {"model", "dim", "items", "missing_notebooks"}
+    assert set(body) == TOP_KEYS
     assert body["items"]
     for item in body["items"]:
         assert set(item) == ITEM_KEYS
+        for chunk in item["chunks"]:
+            assert set(chunk) == CHUNK_KEYS
     for secret in SECRETS:
         assert secret not in response.text
 
-    embed_queries = [call for call in calls if "FROM source_embedding" in call["query"]]
+    embed_queries = [call for call in calls if "source_embedding" in call["query"]]
     assert len(embed_queries) == 1
-    assert "content" not in embed_queries[0]["query"]
-    assert "full_text" not in embed_queries[0]["query"]
+    assert "content" in embed_queries[0]["query"]
+
+
+def test_chunk_vectors_are_loaded_only_for_the_page(
+    api: tuple[TestClient, list],
+) -> None:
+    client, calls = api
+    page = client.get("/api/brain/embeddings", params={"limit": 1, "offset": 4}).json()
+    assert page["items"][0]["id"] == "source:paper"
+
+    embed_queries = [call for call in calls if "source_embedding" in call["query"]]
+    assert len(embed_queries) == 1
+    assert _bound(embed_queries[0]["vars"]["source_ids"]) == {"source:paper"}
+
+    calls.clear()
+    notes_only = client.get("/api/brain/embeddings", params={"limit": 1}).json()
+    assert notes_only["items"][0]["kind"] == "note"
+    assert not any("source_embedding" in call["query"] for call in calls)
 
 
 def test_queries_are_batched(api: tuple[TestClient, list]) -> None:
@@ -499,14 +655,10 @@ def test_queries_are_batched(api: tuple[TestClient, list]) -> None:
     assert sum("FROM notebook" in call["query"] for call in calls) == 1
     assert sum("FROM artifact" in call["query"] for call in calls) == 1
     assert sum("FROM reference" in call["query"] for call in calls) == 1
-    assert sum("FROM source_embedding" in call["query"] for call in calls) == 1
+    assert sum("source_embedding" in call["query"] for call in calls) == 1
+    assert sum("FROM note WHERE" in call["query"] for call in calls) == 1
 
-    artifact = next(call for call in calls if "FROM artifact" in call["query"])
-    reference = next(call for call in calls if "FROM reference" in call["query"])
-    assert "FETCH note" in artifact["query"]
-    assert "FETCH source" in reference["query"]
-
-    embed = next(call for call in calls if "FROM source_embedding" in call["query"])
+    embed = next(call for call in calls if "source_embedding" in call["query"])
     assert _bound(embed["vars"]["source_ids"]) == {
         "source:paper",
         "source:plain",

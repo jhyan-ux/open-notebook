@@ -27,7 +27,7 @@
 - `frontend/src/app/(dashboard)/graph/page.tsx`（新增）、`frontend/src/components/graph/*`（新增）：知识图谱页。
 - `frontend/src/lib/api/brain-graph.ts`、`frontend/src/lib/hooks/use-brain-graph.ts`、`frontend/src/lib/types/brain-graph.ts`、`frontend/src/lib/graph/*`（新增）：请求、筛选和画布。
 - `tests/fake_brain_graph.py`、`tests/test_brain_graph_proxy.py`（新增）：只在测试里用的假图谱接口，不进运行时。
-- `api/routers/brain_embeddings.py`（新增）：`GET /api/brain/embeddings`，直接读库里已经算好的笔记和来源向量。不是代理，不用 `BRAIN_TOKEN`。说明见下面「读取已存向量」。
+- `api/routers/brain_embeddings.py`（新增）：`GET /api/brain/embeddings` 按块返回已存向量，`GET /api/brain/chunks/{chunk_id}` 按需取一块原文。不是代理，不用 `BRAIN_TOKEN`。说明见下面「读取已存向量」。
 - `tests/test_brain_embeddings.py`（新增）：密码、向量、缺失、笔记本名称和正文不泄露。
 
 ## 同步上游
@@ -89,37 +89,51 @@ Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*` 和 `/
 
 ## 读取已存向量
 
-`GET /api/brain/embeddings` 给 brain-sync 读库里已经算好的向量，不再重算。这不是代理：API 直接查 SurrealDB。没有新的环境变量，也不使用 `BRAIN_TOKEN`。鉴权仍是笔记本密码，`Authorization: Bearer $OPEN_NOTEBOOK_PASSWORD`，和其它 `/api` 路由一样。没设密码时不校验。
+`GET /api/brain/embeddings` 给 brain-sync 按块读库里已经算好的向量，不再重算，也不把一个来源的块平均成一条。这不是代理：API 直接查 SurrealDB。没有新的环境变量，也不使用 `BRAIN_TOKEN`。鉴权仍是笔记本密码，`Authorization: Bearer $OPEN_NOTEBOOK_PASSWORD`，和其它 `/api` 路由一样。没设密码时不校验。`GET /api/brain/chunks/{chunk_id}` 用同一套密码，按块取原文。
 
-查询参数 `notebooks` 可选，逗号分隔的笔记本**名称**。不传，或只有空白，表示全部笔记本。名称去掉首尾空格后与库里的名称精确比较，区分大小写。对不上任何笔记本的名称放进 `missing_notebooks`，请求仍然成功。重复的名称只保留一次。空笔记本不算缺失。
+查询参数 `notebooks` 可选，逗号分隔的笔记本**名称**。不传，或只有空白，表示全部笔记本。名称去掉首尾空格后与库里的名称精确比较，区分大小写。对不上任何笔记本的名称放进 `missing_notebooks`，请求仍然成功。重复的名称只保留一次。空笔记本不算缺失。`missing_notebooks` 针对整次请求，不随分页变化。
 
-一篇笔记或来源同时属于多个被选中的笔记本时，**每个笔记本一条**。`id`、`content_hash` 和 `vector` 相同，`notebook_id` 和 `notebook_name` 不同。排序是笔记本名称、`kind`（`note` 在 `source` 前）、标题、`id`。
+一篇笔记或来源同时属于多个被选中的笔记本时，**每个笔记本一条**。`id`、哈希和 `chunks` 相同，`notebook_id` 和 `notebook_name` 不同。排序是笔记本名称、`kind`（`note` 在 `source` 前）、标题、`id`。
+
+`limit` 是这一页返回多少条（默认 50，最大 200）。同一篇出现在两个笔记本里算两条。`offset` 是从 0 开始的下标。`cursor` 用上一页的 `next_cursor`。`cursor` 和 `offset` 不要同时传。最后一页的 `next_cursor` 是 `null`。`since` 只保留 `updated` 不早于该 ISO-8601 时间的文档（没写时区就按 UTC）。没有 `updated` 的文档在传了 `since` 时会被丢掉。`dim` 是这一页向量的长度；这一页没有向量时是 `0`。
 
 ```json
 {
   "model": "nomic-embed-text",
-  "dim": 2,
+  "dim": 1024,
   "items": [
     {
-      "id": "note:abc",
-      "kind": "note",
-      "title": "会议记录",
+      "id": "source:abc",
+      "kind": "source",
+      "title": "论文",
       "notebook_id": "notebook:research",
       "notebook_name": "Research",
-      "updated": "2026-12-08T04:00:00",
+      "updated": "2026-12-08T04:00:00+00:00",
       "content_hash": "正文的 sha256 十六进制",
-      "chunk_count": 1,
-      "vector": [0.01, -0.02]
+      "chunks": [
+        {
+          "chunk_id": "source_embedding:c1",
+          "order": 0,
+          "char_start": 0,
+          "char_end": 1200,
+          "vector": [0.01, -0.02]
+        }
+      ]
     }
   ],
-  "missing_notebooks": []
+  "missing_notebooks": [],
+  "next_cursor": null
 }
 ```
 
-- `model` 是默认嵌入模型的名称。没配置时为 `null`。`dim` 是返回向量的长度；长度不一致时取出现最多的那个；全部为 `null` 时是 `0`。示例里的向量被截短了，实际长度就是 `dim`。
-- 笔记的 `vector` 是 `note.embedding`。有向量时 `chunk_count` 为 1，否则 `vector` 为 `null`、`chunk_count` 为 0。
-- 来源的 `vector` 是该来源全部 `source_embedding.embedding` 的逐元素算术平均。例如两块 `[1, 3]` 和 `[3, 7]` 得到 `[2, 5]`。这不是生成嵌入时用的归一化平均。`chunk_count` 是参与平均的块数。没有块向量时 `vector` 为 `null`，`chunk_count` 为 0。
-- `content_hash` 是笔记正文的 SHA-256（UTF-8，十六进制）。来源在 `full_text` 去掉空白后仍非空时哈希正文，否则哈希标题。正文、分块文本和文件路径都不返回。
-- 只包含用 `artifact` 连到笔记本的笔记，和用 `reference` 连到笔记本的来源。不在任何笔记本里的文档不返回。没有向量的文档仍然返回。
+上面的 `vector` 被截短了。实际长度就是 `dim`。
 
-查询是按批的：一次读笔记本，一次读这些笔记本的 `artifact`，一次读 `reference`，再一次读这些来源的 `source_embedding`（只取 `source` 和 `embedding`）。更细的英文说明在 [api-reference.md](docs/7-DEVELOPMENT/api-reference.md#stored-embeddings)。
+- 笔记有 `note.embedding` 时只有一块。`chunk_id` 就是笔记 id（`note:abc`），`order` 为 0，`char_start` 为 0，`char_end` 是正文字符数。没有向量时 `chunks` 为 `[]`。
+- 来源块的 `chunk_id` 是 `source_embedding` 记录 id，`order` 是库里的 `order`，`vector` 是存进去的那条，不做平均。没有块向量时 `chunks` 为 `[]`。
+- `source_embedding` 不存字符偏移。`char_start` / `char_end` 是把块原文按顺序在来源 `full_text` 里精确查找得到的（从前一块结尾接着找）。找不到时两个都是 `null`。
+- `content_hash` 是笔记正文的 SHA-256（UTF-8，十六进制）。来源在 `full_text` 去掉空白后仍非空时哈希正文，否则哈希标题。这个列表接口不返回笔记正文、来源正文或分块文本。
+- 只包含用 `artifact` 连到笔记本的笔记，和用 `reference` 连到笔记本的来源。
+
+`GET /api/brain/chunks/{chunk_id}` 返回 `{chunk_id, parent_id, order, char_start, char_end, text}`。笔记的 `parent_id` 是笔记 id，来源块的是来源 id。找不到是 404。偏移和列表接口一致。
+
+块向量只为当前这一页的文档加载。更细的英文说明在 [api-reference.md](docs/7-DEVELOPMENT/api-reference.md#stored-embeddings)。
