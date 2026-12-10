@@ -3,15 +3,13 @@ import type { SyncNote } from '@/lib/types/brain-sync'
 
 const SHANGHAI = 'Asia/Shanghai'
 
-// brain-sync identifies a site article by site_post_id. The public path is
-// /article/<id>. The contract has no slug, so a missing or unsafe id is not a link.
-const SITE_POST_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/
+// Published articles live at /blog/<slug>. A missing slug, or one that is not
+// lowercase letters, digits, and hyphens, is not a link.
+const SITE_SLUG = /^[a-z0-9][a-z0-9-]*$/
 
-export function siteArticleHref(sitePostId: string | null | undefined): string | null {
-  if (!sitePostId) return null
-  const id = sitePostId.trim()
-  if (!SITE_POST_ID.test(id)) return null
-  return `https://yanjunhao.com/article/${id}`
+export function siteArticleHref(slug: string | null | undefined): string | null {
+  if (!slug || !SITE_SLUG.test(slug)) return null
+  return `https://yanjunhao.com/blog/${slug}`
 }
 
 /** Invalid notes stay at the top. Everything else keeps the service's order. */

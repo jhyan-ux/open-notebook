@@ -76,7 +76,16 @@ const stateData: SyncState = {
       status: 'ok',
       reason: '',
       site_post_id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+      slug: 'notes-to-the-site',
       last_synced_at: '2026-12-07T12:05:10Z',
+    },
+    {
+      note_id: 'note:oknoslug111111111',
+      title: '还没有地址',
+      status: 'ok',
+      reason: '',
+      site_post_id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+      last_synced_at: null,
     },
     {
       note_id: 'note:mmmhidden11111111',
@@ -84,7 +93,17 @@ const stateData: SyncState = {
       status: 'hidden',
       reason: '笔记没有（或无法识别）publish 字段，同步不会动站点',
       site_post_id: null,
+      slug: 'hidden-memo',
       last_synced_at: null,
+    },
+    {
+      note_id: 'note:ppppending1111111',
+      title: '刚改过标题的一篇',
+      status: 'pending',
+      reason: '等待下一轮同步',
+      site_post_id: 'b2c3d4e5-f6a7-8901-bcde-f12345678901',
+      slug: 'pending-title',
+      last_synced_at: '2026-12-06T02:00:00Z',
     },
     {
       note_id: 'note:zzzinvalid111111',
@@ -92,6 +111,7 @@ const stateData: SyncState = {
       status: 'invalid',
       reason: 'date 必须是 YYYY-MM-DD',
       site_post_id: null,
+      slug: 'undated-draft',
       last_synced_at: null,
     },
   ],
@@ -140,13 +160,21 @@ describe('SyncHome', () => {
     expect(within(rows[0]).queryByRole('link')).toBeNull()
 
     const site = screen.getByRole('link', { name: 'View on site' })
-    expect(site).toHaveAttribute(
-      'href',
-      'https://yanjunhao.com/article/a1b2c3d4-e5f6-7890-abcd-ef1234567890',
-    )
+    expect(site).toHaveAttribute('href', 'https://yanjunhao.com/blog/notes-to-the-site')
+    expect(site).toHaveAttribute('target', '_blank')
+
     const hidden = rows.find((row) => row.getAttribute('data-status') === 'hidden')
     expect(hidden).toBeTruthy()
     expect(within(hidden as HTMLElement).queryByRole('link')).toBeNull()
+
+    const pending = rows.find((row) => row.getAttribute('data-status') === 'pending')
+    expect(pending).toBeTruthy()
+    expect(within(pending as HTMLElement).queryByRole('link')).toBeNull()
+
+    const missing = rows.find((row) => within(row).queryByText('还没有地址'))
+    expect(missing).toBeTruthy()
+    expect(missing).toHaveAttribute('data-status', 'ok')
+    expect(within(missing as HTMLElement).queryByRole('link')).toBeNull()
   })
 
   it('opens the note when its title is clicked', () => {

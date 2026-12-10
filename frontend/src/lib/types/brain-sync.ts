@@ -6,6 +6,7 @@ export interface SyncNote {
   status: SyncNoteStatus | string
   reason: string
   site_post_id: string | null
+  slug?: string | null
   last_synced_at: string | null
 }
 
