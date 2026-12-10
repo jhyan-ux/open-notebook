@@ -215,7 +215,7 @@ describe('ChatPanel generate article', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate article' }))
 
     await waitFor(() => {
-      expect(onGenerateArticle).toHaveBeenCalledWith('更短一点')
+      expect(onGenerateArticle).toHaveBeenCalledWith('更短一点', 'medium')
     })
     expect(screen.getByRole('textbox')).toHaveValue('')
   })
@@ -236,6 +236,47 @@ describe('ChatPanel generate article', () => {
       />
     )
     expect(screen.getByRole('button', { name: 'Generate article' })).toBeDisabled()
+  })
+
+  it('remembers the thinking level and sends it with the article', async () => {
+    localStorage.clear()
+    const onGenerateArticle = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatPanel
+        messages={[]}
+        isStreaming={false}
+        contextIndicators={null}
+        onSendMessage={vi.fn()}
+        onGenerateArticle={onGenerateArticle}
+      />
+    )
+
+    const thinking = screen.getByRole('combobox', { name: 'Thinking' })
+    expect(thinking).toHaveValue('medium')
+    expect(thinking).toHaveAttribute('title', 'Higher levels are slower')
+    fireEvent.change(thinking, { target: { value: 'high' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate article' }))
+    await waitFor(() => {
+      expect(onGenerateArticle).toHaveBeenCalledWith('', 'high')
+    })
+    expect(localStorage.getItem('open-notebook.article-reasoning-effort')).toBe('high')
+  })
+
+  it('shows how long article generation has been running', () => {
+    const started = Date.now() - 133_000
+    render(
+      <ChatPanel
+        messages={[]}
+        isStreaming={false}
+        contextIndicators={null}
+        onSendMessage={vi.fn()}
+        onGenerateArticle={vi.fn()}
+        generatingArticle
+        articleStartedAt={started}
+      />
+    )
+    expect(screen.getByRole('button', { name: 'Generating… 2:13' })).toBeDisabled()
   })
 
   it('shows that an article is generating and ignores another click', async () => {

@@ -47,6 +47,44 @@ export function clearArticleJob(sourceId: string): void {
   }
 }
 
+/** Thinking levels the article button can send. The server rejects anything else. */
+export const ARTICLE_REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
+
+export type ArticleReasoningEffort = (typeof ARTICLE_REASONING_EFFORTS)[number]
+
+export const DEFAULT_ARTICLE_REASONING_EFFORT: ArticleReasoningEffort = 'medium'
+
+const ARTICLE_REASONING_KEY = 'open-notebook.article-reasoning-effort'
+
+export function readArticleReasoning(): ArticleReasoningEffort {
+  if (typeof localStorage === 'undefined') return DEFAULT_ARTICLE_REASONING_EFFORT
+  try {
+    const raw = localStorage.getItem(ARTICLE_REASONING_KEY)
+    if (raw && (ARTICLE_REASONING_EFFORTS as readonly string[]).includes(raw)) {
+      return raw as ArticleReasoningEffort
+    }
+  } catch {
+    // Use the default. The choice can still be changed for this click.
+  }
+  return DEFAULT_ARTICLE_REASONING_EFFORT
+}
+
+export function writeArticleReasoning(value: ArticleReasoningEffort): void {
+  try {
+    localStorage.setItem(ARTICLE_REASONING_KEY, value)
+  } catch {
+    // The choice still applies to this click.
+  }
+}
+
+/** Elapsed time beside 生成中…, as m:ss (for example 2:13). */
+export function formatArticleElapsed(startedAt: number, now = Date.now()): string {
+  const total = Math.max(0, Math.floor((now - startedAt) / 1000))
+  const minutes = Math.floor(total / 60)
+  const seconds = total % 60
+  return `${minutes}:${String(seconds).padStart(2, '0')}`
+}
+
 function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     if (signal?.aborted) {

@@ -8,6 +8,7 @@ import type { CommandJobStatusResponse } from '@/lib/api/insights'
 import {
   articleJobStorageKey,
   pollCommand,
+  readArticleJob,
   writeArticleJob,
 } from '@/lib/article-job'
 import { useArticleGeneration } from './use-article-generation'
@@ -155,6 +156,66 @@ describe('useArticleGeneration', () => {
     expect(toast.error).toHaveBeenCalledWith('apiErrors.sourceHasNoText', expect.anything())
     expect(pollCommand).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(articleJobStorageKey('source:1'))).toBeNull()
+  })
+
+  it('sends the chosen thinking level with the article request', async () => {
+    vi.mocked(sourceChatApi.generateArticle).mockResolvedValue({
+      command_id: 'command:1',
+      status: 'queued',
+    })
+    vi.mocked(pollCommand).mockImplementation(() => new Promise(() => undefined))
+
+    const { result } = renderHook(
+      () => useArticleGeneration('source:1', null, vi.fn()),
+      { wrapper }
+    )
+
+    await act(async () => {
+      await result.current.start('更短', 'high')
+    })
+
+    expect(sourceChatApi.generateArticle).toHaveBeenCalledWith('source:1', {
+      instructions: '更短',
+      reasoning_effort: 'high',
+    })
+  })
+
+  it('clears the stored job and releases the button when polling times out', async () => {
+    writeArticleJob('source:1', { commandId: 'command:1', startedAt: Date.now() })
+    vi.mocked(pollCommand).mockResolvedValue({
+      job_id: 'command:1',
+      status: 'timeout',
+    })
+
+    const { result } = renderHook(
+      () => useArticleGeneration('source:1', null, vi.fn()),
+      { wrapper }
+    )
+
+    await waitFor(() => expect(result.current.generating).toBe(false))
+    expect(readArticleJob('source:1')).toBeNull()
+    expect(toast.message).toHaveBeenCalledWith(
+      'The article is still being written in the background. Open this source again in a few minutes.'
+    )
+  })
+
+  it('releases the button when the source changes and keeps the previous job', async () => {
+    writeArticleJob('source:1', { commandId: 'command:1', startedAt: 1 })
+    vi.mocked(pollCommand).mockImplementation(() => new Promise(() => undefined))
+
+    const { result, rerender } = renderHook(
+      ({ sourceId }: { sourceId: string }) =>
+        useArticleGeneration(sourceId, null, vi.fn()),
+      { wrapper, initialProps: { sourceId: 'source:1' } }
+    )
+
+    await waitFor(() => expect(result.current.generating).toBe(true))
+    rerender({ sourceId: 'source:2' })
+    await waitFor(() => expect(result.current.generating).toBe(false))
+    expect(readArticleJob('source:1')).toEqual({
+      commandId: 'command:1',
+      startedAt: 1,
+    })
   })
 
   it('stops watching on unmount and keeps the job stored', async () => {

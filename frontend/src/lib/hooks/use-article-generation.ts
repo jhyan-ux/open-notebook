@@ -25,6 +25,8 @@ function withToastId(current: string | number | null): { id: string | number } |
  * Queue an article and watch the command until it finishes.
  * Leaving the page aborts the watch, not the job. A stored command id
  * shows the button as in progress when this source is opened again.
+ * The 15-minute wait clears that record so the button does not stay on
+ * 生成中…. Switching source resets the button for the source now on screen.
  */
 export function useArticleGeneration(
   sourceId: string,
@@ -35,9 +37,14 @@ export function useArticleGeneration(
   const queryClient = useQueryClient()
   const [sourceKey, setSourceKey] = useState(sourceId)
   const [generating, setGenerating] = useState(() => readArticleJob(sourceId) != null)
+  const [startedAt, setStartedAt] = useState<number | null>(
+    () => readArticleJob(sourceId)?.startedAt ?? null
+  )
   if (sourceKey !== sourceId) {
     setSourceKey(sourceId)
-    setGenerating(readArticleJob(sourceId) != null)
+    const stored = readArticleJob(sourceId)
+    setGenerating(stored != null)
+    setStartedAt(stored?.startedAt ?? null)
   }
 
   const generatingRef = useRef(generating)
@@ -58,9 +65,13 @@ export function useArticleGeneration(
 
       const pendingToast = toastIdRef.current
       if (!status || status.status === 'timeout') {
-        if (announceTimeout && status?.status === 'timeout') {
-          toast.message(forkText(language, 'articleStillRunning'))
-          if (pendingToast != null) toast.dismiss(pendingToast)
+        if (status?.status === 'timeout') {
+          // The worker may still be running. The button must not stay stuck.
+          clearArticleJob(sourceId)
+          if (announceTimeout) {
+            toast.message(forkText(language, 'articleStillRunning'))
+            if (pendingToast != null) toast.dismiss(pendingToast)
+          }
         } else if (!status) {
           toast.error(forkText(language, 'articleFailed'), withToastId(pendingToast))
         }
@@ -100,19 +111,34 @@ export function useArticleGeneration(
       toast.error(forkText(language, 'articleFailed'), withToastId(toastIdRef.current))
       toastIdRef.current = null
     } finally {
-      if (!signal.aborted && mountedRef.current) {
-        generatingRef.current = false
-        setGenerating(false)
-      }
+      // A newer watch (another source, or a click) owns the button.
+      // Unmount drops the state with the page. An interrupt that nothing
+      // replaced resets the button so it cannot stay on 生成中….
+      if (!mountedRef.current) return
+      if (abortRef.current?.signal !== signal) return
+      generatingRef.current = false
+      setGenerating(false)
+      setStartedAt(null)
     }
   }, [language, onSaved, queryClient, sourceId, t])
 
+  const sourceRef = useRef(sourceId)
   useEffect(() => {
+    const sourceChanged = sourceRef.current !== sourceId
+    sourceRef.current = sourceId
     const stored = readArticleJob(sourceId)
-    generatingRef.current = stored != null
     const controller = new AbortController()
     abortRef.current = controller
-    if (stored) void watch(stored, controller.signal)
+    if (stored) {
+      generatingRef.current = true
+      setGenerating(true)
+      setStartedAt(stored.startedAt)
+      void watch(stored, controller.signal)
+    } else if (sourceChanged) {
+      generatingRef.current = false
+      setGenerating(false)
+      setStartedAt(null)
+    }
     return () => {
       // Abort whatever watch is current, including one started by a click
       // after this effect ran. The command itself keeps running.
@@ -132,12 +158,13 @@ export function useArticleGeneration(
     }
   }, [])
 
-  const start = useCallback(async (instructions: string) => {
+  const start = useCallback(async (instructions: string, reasoningEffort?: string) => {
     if (generatingRef.current) return
     const existing = readArticleJob(sourceId)
     if (existing) {
       generatingRef.current = true
       setGenerating(true)
+      setStartedAt(existing.startedAt)
       abortRef.current?.abort()
       const controller = new AbortController()
       abortRef.current = controller
@@ -145,18 +172,21 @@ export function useArticleGeneration(
       return
     }
 
+    const started = Date.now()
     generatingRef.current = true
     setGenerating(true)
+    setStartedAt(started)
     toastIdRef.current = toast.loading(forkText(language, 'articleGenerating'))
     try {
       const queued = await sourceChatApi.generateArticle(sourceId, {
         session_id: sessionId ?? undefined,
         instructions,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       })
       if (!queued.command_id) {
         throw new Error(forkText(language, 'articleFailed'))
       }
-      const job = { commandId: queued.command_id, startedAt: Date.now() }
+      const job = { commandId: queued.command_id, startedAt: started }
       writeArticleJob(sourceId, job)
       generatingRef.current = true
       if (!mountedRef.current) return
@@ -166,6 +196,7 @@ export function useArticleGeneration(
       void watch(job, controller.signal)
     } catch (err: unknown) {
       generatingRef.current = false
+      setStartedAt(null)
       if (mountedRef.current) setGenerating(false)
       const error = err as { response?: { data?: { detail?: string } }; message?: string }
       const detail = error.response?.data?.detail || error.message
@@ -182,5 +213,5 @@ export function useArticleGeneration(
     }
   }, [language, sessionId, sourceId, t, watch])
 
-  return { generating, start }
+  return { generating, startedAt, start }
 }

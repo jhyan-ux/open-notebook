@@ -1,10 +1,35 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { pollCommand } from './article-job'
+import {
+  formatArticleElapsed,
+  pollCommand,
+  readArticleReasoning,
+  writeArticleReasoning,
+} from './article-job'
 import type { CommandJobStatusResponse } from '@/lib/api/insights'
 
 function status(state: string, extra: Partial<CommandJobStatusResponse> = {}): CommandJobStatusResponse {
   return { job_id: 'command:1', status: state, ...extra }
 }
+
+describe('article reasoning and elapsed time', () => {
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('defaults the thinking level to medium and remembers a later choice', () => {
+    localStorage.clear()
+    expect(readArticleReasoning()).toBe('medium')
+    writeArticleReasoning('xhigh')
+    expect(readArticleReasoning()).toBe('xhigh')
+    localStorage.setItem('open-notebook.article-reasoning-effort', 'turbo')
+    expect(readArticleReasoning()).toBe('medium')
+  })
+
+  it('formats elapsed time as minutes and seconds', () => {
+    expect(formatArticleElapsed(1_000, 1_000)).toBe('0:00')
+    expect(formatArticleElapsed(0, 133_000)).toBe('2:13')
+  })
+})
 
 describe('pollCommand', () => {
   afterEach(() => {

@@ -8,8 +8,12 @@ retried at all.
 """
 
 import time
-from typing import List, Optional
+from http.client import RemoteDisconnected
+from typing import List, Literal, Optional
 
+import httpcore
+import httpx
+import openai
 from loguru import logger
 from pydantic import BaseModel, Field
 from surreal_commands import CommandInput, CommandOutput, command
@@ -30,6 +34,8 @@ from open_notebook.exceptions import (
 
 # Raised as-is so the job is marked failed. Listed in retry.stop_on so a
 # second attempt cannot create another article from the same bad input.
+# Timeouts and dropped connections are permanent too: the call may already
+# have run for minutes, and a retry would start it over.
 _PERMANENT = (
     ValueError,
     ConfigurationError,
@@ -37,7 +43,27 @@ _PERMANENT = (
     IncompleteGenerationError,
     NotFoundError,
     ContextLengthExceededError,
+    TimeoutError,
+    httpx.ReadTimeout,
+    httpx.RemoteProtocolError,
+    RemoteDisconnected,
+    httpcore.ReadTimeout,
+    httpcore.RemoteProtocolError,
+    openai.APITimeoutError,
+    openai.APIConnectionError,
 )
+
+
+def _article_command_id(input_data: CommandInput) -> Optional[str]:
+    """The job id, when the worker injected one. Missing context is not a key."""
+    context = input_data.execution_context
+    if context is None:
+        return None
+    raw = getattr(context, "command_id", None)
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
 
 
 class GenerateArticleMessage(BaseModel):
@@ -52,6 +78,8 @@ class GenerateArticleInput(CommandInput):
     session_id: Optional[str] = None
     messages: List[GenerateArticleMessage] = Field(default_factory=list)
     instructions: str = ""
+    # Absent uses ARTICLE_REASONING_EFFORT. The HTTP layer rejects other values.
+    reasoning_effort: Optional[Literal["low", "medium", "high", "xhigh"]] = None
 
 
 class GenerateArticleOutput(CommandOutput):
@@ -99,6 +127,8 @@ async def generate_article_command(
             source,
             messages=turns,
             instructions=input_data.instructions,
+            command_id=_article_command_id(input_data),
+            reasoning_effort=input_data.reasoning_effort,
         )
         processing_time = time.time() - start_time
         logger.info(

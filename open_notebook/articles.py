@@ -10,17 +10,24 @@ plus today's calendar date in Asia/Shanghai. That date is context for the
 model. Whatever the prompt asks the model to write is stored as the insight,
 with no schema and no fields filled in by this module. A leading YAML block is
 read only to name the insight in the UI; the stored text is the model output.
+
+The model call streams by default (``ARTICLE_LLM_STREAM``, default true) and
+sends a reasoning effort (``ARTICLE_REASONING_EFFORT``, default ``medium``;
+empty sends nothing). A value on the job overrides the env var. The call is
+bounded by ``ARTICLE_LLM_TIMEOUT_SECONDS`` (default 600).
 """
 
 import asyncio
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from http.client import RemoteDisconnected
 from typing import Optional, Sequence
 from zoneinfo import ZoneInfo
 
+import httpx
 from ai_prompter import Prompter
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from loguru import logger
 from surreal_commands import submit_command
@@ -44,11 +51,281 @@ from open_notebook.utils.text_utils import extract_text_content
 
 ARTICLE_TRANSFORMATION_ENV = "ARTICLE_TRANSFORMATION"
 DEFAULT_ARTICLE_TRANSFORMATION = "Article Draft"
+ARTICLE_LLM_STREAM_ENV = "ARTICLE_LLM_STREAM"
+ARTICLE_REASONING_EFFORT_ENV = "ARTICLE_REASONING_EFFORT"
+ARTICLE_LLM_TIMEOUT_ENV = "ARTICLE_LLM_TIMEOUT_SECONDS"
+# Unset uses medium. An empty value sends no reasoning parameter.
+DEFAULT_ARTICLE_REASONING_EFFORT = "medium"
+DEFAULT_ARTICLE_LLM_TIMEOUT_SECONDS = 600.0
+ARTICLE_REASONING_EFFORTS = ("low", "medium", "high", "xhigh")
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 # Monday is 0, matching ``datetime.weekday``.
 _WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
 
 _SAVE_ATTEMPTS = 3
+
+# A dropped connection or a timeout must fail the job. Retrying the whole
+# article can take minutes and, if the first attempt already saved, would
+# write a second insight. ``asyncio.TimeoutError`` is ``TimeoutError``.
+_TRANSPORT_ERROR_TYPES: list[type[BaseException]] = [
+    TimeoutError,
+    httpx.ReadTimeout,
+    httpx.RemoteProtocolError,
+    RemoteDisconnected,
+]
+try:
+    import httpcore
+except ImportError:  # pragma: no cover - httpx always brings httpcore
+    pass
+else:
+    _TRANSPORT_ERROR_TYPES.extend([httpcore.ReadTimeout, httpcore.RemoteProtocolError])
+try:
+    import openai
+except ImportError:  # pragma: no cover - langchain-openai depends on openai
+    pass
+else:
+    _TRANSPORT_ERROR_TYPES.extend([openai.APITimeoutError, openai.APIConnectionError])
+
+ARTICLE_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = tuple(
+    _TRANSPORT_ERROR_TYPES
+)
+
+
+def article_llm_stream(environ: Optional[dict] = None) -> bool:
+    """Stream the article call unless ``ARTICLE_LLM_STREAM`` is turned off."""
+    raw = (environ if environ is not None else os.environ).get(ARTICLE_LLM_STREAM_ENV)
+    if raw is None or not str(raw).strip():
+        return True
+    value = str(raw).strip().lower()
+    if value in {"0", "false", "no", "off"}:
+        return False
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    logger.warning(
+        f"Ignoring {ARTICLE_LLM_STREAM_ENV}={raw!r}; streaming the article call"
+    )
+    return True
+
+
+def article_reasoning_effort_from_env(environ: Optional[dict] = None) -> Optional[str]:
+    """Effort from the environment.
+
+    Unset is ``medium``. A blank value sends nothing. Anything else outside
+    the allowed set is ignored so a typo does not fail the job.
+    """
+    env = environ if environ is not None else os.environ
+    if ARTICLE_REASONING_EFFORT_ENV not in env:
+        return DEFAULT_ARTICLE_REASONING_EFFORT
+    raw = env.get(ARTICLE_REASONING_EFFORT_ENV, "")
+    if not str(raw).strip():
+        return None
+    value = str(raw).strip().lower()
+    if value not in ARTICLE_REASONING_EFFORTS:
+        logger.warning(
+            f"Ignoring {ARTICLE_REASONING_EFFORT_ENV}={raw!r}; "
+            f"expected one of {', '.join(ARTICLE_REASONING_EFFORTS)}"
+        )
+        return None
+    return value
+
+
+def resolve_article_reasoning_effort(
+    requested: Optional[str] = None,
+    environ: Optional[dict] = None,
+) -> Optional[str]:
+    """The effort for this call. A request value overrides the env default."""
+    if requested is None:
+        return article_reasoning_effort_from_env(environ)
+    value = requested.strip().lower()
+    if not value:
+        return article_reasoning_effort_from_env(environ)
+    if value not in ARTICLE_REASONING_EFFORTS:
+        allowed = ", ".join(ARTICLE_REASONING_EFFORTS)
+        raise InvalidInputError(f"reasoning_effort must be one of: {allowed}.")
+    return value
+
+
+def article_llm_timeout_seconds(environ: Optional[dict] = None) -> float:
+    """Seconds the model call may run. Invalid values fall back to 600."""
+    raw = (environ if environ is not None else os.environ).get(
+        ARTICLE_LLM_TIMEOUT_ENV, ""
+    )
+    if not str(raw).strip():
+        return DEFAULT_ARTICLE_LLM_TIMEOUT_SECONDS
+    try:
+        value = float(str(raw).strip())
+    except ValueError:
+        logger.warning(
+            f"Ignoring {ARTICLE_LLM_TIMEOUT_ENV}={raw!r}; using "
+            f"{DEFAULT_ARTICLE_LLM_TIMEOUT_SECONDS:g}s"
+        )
+        return DEFAULT_ARTICLE_LLM_TIMEOUT_SECONDS
+    if value <= 0:
+        logger.warning(
+            f"Ignoring {ARTICLE_LLM_TIMEOUT_ENV}={raw!r}; using "
+            f"{DEFAULT_ARTICLE_LLM_TIMEOUT_SECONDS:g}s"
+        )
+        return DEFAULT_ARTICLE_LLM_TIMEOUT_SECONDS
+    return value
+
+
+def _exception_text(exc: BaseException) -> str:
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen and len(parts) < 8:
+        seen.add(id(current))
+        parts.append(f"{type(current).__name__}: {current}")
+        nxt = current.__cause__ or current.__context__
+        current = nxt if isinstance(nxt, BaseException) else None
+    return " ".join(parts)
+
+
+def _transport_failure(exc: BaseException) -> Optional[BaseException]:
+    """The dropped-connection or timeout error in this chain, if any."""
+    seen: set[int] = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ARTICLE_TRANSPORT_ERRORS):
+            return current
+        nxt = current.__cause__ or current.__context__
+        current = nxt if isinstance(nxt, BaseException) else None
+    return None
+
+
+def _rejected_reasoning_param(exc: BaseException) -> bool:
+    """True when the provider refused the reasoning-effort parameter."""
+    if _transport_failure(exc) is not None:
+        return False
+    text = _exception_text(exc).lower()
+    if "extra_body" in text and "unexpected" in text:
+        return True
+    if "reasoning_effort" not in text and "reasoning effort" not in text:
+        return False
+    markers = (
+        "unsupported",
+        "not support",
+        "unknown",
+        "unrecognized",
+        "unexpected",
+        "invalid",
+        "400",
+    )
+    return any(marker in text for marker in markers)
+
+
+def _is_chat_openai(model: object) -> bool:
+    try:
+        from langchain_openai import ChatOpenAI
+    except ImportError:  # pragma: no cover
+        return False
+    return isinstance(model, ChatOpenAI)
+
+
+def _bind_article_model(model: object, effort: Optional[str], timeout: float):
+    """Bind per-request params the provider can actually accept.
+
+    Esperanto 2.28's OpenAI-compatible client, which is what the xAI profile
+    uses, takes provider fields only as ``extra_body`` on ``chat_complete`` /
+    ``achat_complete`` and merges that dict into the top-level JSON.
+    ``LanguageModel.to_langchain()`` does not forward ``extra_body``. It
+    returns LangChain's ``ChatOpenAI``. Binding ``extra_body`` on that model
+    reaches the same bytes: the OpenAI SDK merges ``extra_body`` into the
+    chat-completions body, so ``reasoning_effort`` is a top-level field.
+
+    On that same model, ``timeout`` is the per-request client timeout, so
+    this call is not cut off by the shared ``ESPERANTO_LLM_TIMEOUT`` (180s)
+    while it is still inside ``ARTICLE_LLM_TIMEOUT_SECONDS``.
+    """
+    kwargs: dict = {}
+    if _is_chat_openai(model):
+        kwargs["timeout"] = timeout
+    if effort:
+        existing = getattr(model, "extra_body", None) or {}
+        if not isinstance(existing, dict):
+            try:
+                existing = dict(existing)
+            except (TypeError, ValueError):
+                existing = {}
+        kwargs["extra_body"] = {**existing, "reasoning_effort": effort}
+    if not kwargs:
+        return model
+    bind = getattr(model, "bind", None)
+    if bind is None:
+        logger.warning(
+            "Article model has no bind(); calling it without reasoning_effort"
+        )
+        return model
+    try:
+        return bind(**kwargs)
+    except Exception as exc:
+        logger.warning(
+            f"Could not bind article model parameters ({exc}); "
+            "calling the model without them"
+        )
+        return model
+
+
+async def _stream_message(model: object, messages: list) -> AIMessage:
+    combined = None
+    async for chunk in model.astream(messages):  # type: ignore[attr-defined]
+        combined = chunk if combined is None else combined + chunk
+    if combined is None:
+        return AIMessage(content="")
+    return combined
+
+
+async def _complete_once(
+    model: object,
+    messages: list,
+    *,
+    stream: bool,
+    effort: Optional[str],
+    timeout: float,
+):
+    runnable = _bind_article_model(model, effort, timeout)
+    if stream:
+        return await _stream_message(runnable, messages)
+    return await runnable.ainvoke(messages)  # type: ignore[attr-defined]
+
+
+async def _complete_article(
+    model: object,
+    messages: list,
+    *,
+    stream: bool,
+    effort: Optional[str],
+):
+    """Stream or call the model. A rejected reasoning effort is tried once more.
+
+    The whole attempt, including that retry, stops at
+    ``ARTICLE_LLM_TIMEOUT_SECONDS`` so a hung request fails the job.
+    """
+    timeout = article_llm_timeout_seconds()
+
+    async def attempt():
+        try:
+            return await _complete_once(
+                model, messages, stream=stream, effort=effort, timeout=timeout
+            )
+        except Exception as exc:
+            if not effort or not _rejected_reasoning_param(exc):
+                raise
+            logger.warning(
+                "Provider rejected reasoning_effort "
+                f"({type(exc).__name__}); retrying the article call without it"
+            )
+            return await _complete_once(
+                model, messages, stream=stream, effort=None, timeout=timeout
+            )
+
+    try:
+        return await asyncio.wait_for(attempt(), timeout)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            f"The model did not finish the article within {timeout:g} seconds."
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -265,15 +542,51 @@ async def _system_prompt(
     )
 
 
+async def insight_saved_for_command(
+    source_id: str, command_id: str
+) -> Optional[ArticleResult]:
+    """The insight this job already wrote, if a retry is looking again."""
+    if not command_id.strip():
+        return None
+    rows = await repo_query(
+        """
+        SELECT id, content, insight_type FROM source_insight
+        WHERE source = $source_id AND command_id = $command_id
+        LIMIT 1
+        """,
+        {
+            "source_id": ensure_record_id(source_id),
+            "command_id": command_id,
+        },
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    content = row.get("content") or ""
+    if not isinstance(content, str) or not content.strip():
+        return None
+    return ArticleResult(
+        title=read_front_matter_title(content) or "",
+        insight_id=str(row.get("id") or ""),
+        insight_type=str(row.get("insight_type") or ""),
+        content=content,
+    )
+
+
 async def persist_article_insight(
-    source_id: str, insight_type: str, content: str
+    source_id: str,
+    insight_type: str,
+    content: str,
+    *,
+    command_id: Optional[str] = None,
 ) -> str:
     """Create the insight row and queue ``embed_insight``, like ``create_insight``.
 
     ``Source.add_insight`` only queues that command and returns a job id.
     The article response needs the insight id, so the same write runs here.
     The stored text keeps its front matter. Insight embedding is unchanged:
-    the queued job embeds the stored content.
+    the queued job embeds the stored content. ``command_id`` ties the row to
+    the job so a retry does not save a second copy.
     """
     if not source_id or not insight_type.strip() or not content.strip():
         raise InvalidInputError("Insight type and content must be provided")
@@ -289,13 +602,15 @@ async def persist_article_insight(
                 CREATE source_insight CONTENT {
                     "source": $source_id,
                     "insight_type": $insight_type,
-                    "content": $content
+                    "content": $content,
+                    "command_id": $command_id
                 };
                 """,
                 {
                     "source_id": ensure_record_id(source_id),
                     "insight_type": insight_type,
                     "content": content,
+                    "command_id": command_id,
                 },
             )
             break
@@ -332,11 +647,14 @@ async def generate_source_article(
     instructions: str = "",
     transformation: Optional[Transformation] = None,
     now: Optional[datetime] = None,
+    command_id: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
 ) -> ArticleResult:
     """Draft the article and store the model output as an insight of ``source``.
 
     The text is saved as the model wrote it, after thinking content is removed.
     The Article Draft prompt decides the shape, including any front matter.
+    ``reasoning_effort``, when set, overrides ``ARTICLE_REASONING_EFFORT``.
     """
     if not source.full_text or not source.full_text.strip():
         raise InvalidInputError("Source has no text content")
@@ -344,6 +662,17 @@ async def generate_source_article(
         raise InvalidInputError("Source has no id")
 
     try:
+        if command_id:
+            saved = await insight_saved_for_command(str(source.id), command_id)
+            if saved is not None:
+                logger.info(
+                    f"Article for command {command_id} was already saved "
+                    f"as {saved.insight_id}"
+                )
+                return saved
+
+        # A bad value fails before the model is called.
+        effort = resolve_article_reasoning_effort(reasoning_effort)
         rules = transformation or await resolve_article_transformation()
         system_prompt = await _system_prompt(rules, now)
         human = _human_message(source, messages, instructions)
@@ -353,11 +682,14 @@ async def generate_source_article(
             "transformation",
             max_tokens=8192,
         )
-        response = await model.ainvoke(
+        response = await _complete_article(
+            model,
             [
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=human),
-            ]
+            ],
+            stream=article_llm_stream(),
+            effort=effort,
         )
         _reject_truncated(response)
         content = clean_thinking_content(extract_text_content(response.content)).strip()
@@ -366,7 +698,9 @@ async def generate_source_article(
                 "The model returned an empty article. Nothing was saved."
             )
 
-        insight_id = await persist_article_insight(str(source.id), rules.title, content)
+        insight_id = await persist_article_insight(
+            str(source.id), rules.title, content, command_id=command_id
+        )
         return ArticleResult(
             title=read_front_matter_title(content) or "",
             insight_id=insight_id,
@@ -376,5 +710,10 @@ async def generate_source_article(
     except OpenNotebookError:
         raise
     except Exception as exc:
+        transport = _transport_failure(exc)
+        if transport is not None:
+            if transport is exc:
+                raise
+            raise transport from exc
         error_class, user_message = classify_error(exc)
         raise error_class(user_message) from exc

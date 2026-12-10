@@ -3,7 +3,24 @@ from typing import Any, Dict, List, Optional
 from loguru import logger
 from surreal_commands import get_command_status, submit_command
 
+from open_notebook.database.repository import repo_query
 from open_notebook.exceptions import InvalidInputError
+
+
+def _command_job_summary(row: Dict[str, Any]) -> Dict[str, Any]:
+    error = row.get("error_message")
+    if isinstance(error, str) and not error.strip():
+        error = None
+    created = row.get("created")
+    updated = row.get("updated")
+    return {
+        "job_id": str(row.get("id") or ""),
+        "command": row.get("name"),
+        "status": row.get("status"),
+        "created": None if created is None else str(created),
+        "updated": None if updated is None else str(updated),
+        "error_message": error,
+    }
 
 
 def _contains_nul_byte(value: Any) -> bool:
@@ -97,10 +114,38 @@ class CommandService:
         status_filter: Optional[str] = None,
         limit: int = 50,
     ) -> List[Dict[str, Any]]:
-        """List command jobs with optional filtering"""
-        # This will be implemented with proper SurrealDB queries
-        # For now, return empty list as this is foundation phase
-        return []
+        """List recent command jobs.
+
+        surreal-commands has no list API. Jobs are rows in the ``command``
+        table (same database as the app): ``id``, ``name``, ``status``,
+        ``error_message``, and ``created`` / ``updated`` when present.
+        Version 1.3 does not write the timestamps, so they are often null
+        and the order is by record id.
+        """
+        try:
+            capped = max(1, min(int(limit), 200))
+            clauses: List[str] = []
+            params: Dict[str, Any] = {"limit": capped}
+            if module_filter:
+                clauses.append("app = $app")
+                params["app"] = module_filter
+            if command_filter:
+                clauses.append("name = $name")
+                params["name"] = command_filter
+            if status_filter:
+                clauses.append("status = $status")
+                params["status"] = status_filter
+            where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+            rows = await repo_query(
+                "SELECT id, name, status, created, updated, error_message "
+                f"FROM command {where}"
+                "ORDER BY id DESC LIMIT $limit",
+                params,
+            )
+            return [_command_job_summary(row) for row in rows]
+        except Exception as e:
+            logger.error(f"Failed to list command jobs: {e}")
+            raise
 
     @staticmethod
     async def cancel_command_job(job_id: str) -> bool:

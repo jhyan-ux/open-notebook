@@ -1,0 +1,4 @@
+-- Migration 29 rollback: drop the article command link on source_insight.
+
+REMOVE INDEX IF EXISTS idx_source_insight_command_id ON TABLE source_insight;
+REMOVE FIELD IF EXISTS command_id ON TABLE source_insight;

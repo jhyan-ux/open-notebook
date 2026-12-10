@@ -23,6 +23,13 @@ import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { toast } from 'sonner'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import { useModelDefaults } from '@/lib/hooks/use-models'
+import {
+  ARTICLE_REASONING_EFFORTS,
+  formatArticleElapsed,
+  readArticleReasoning,
+  writeArticleReasoning,
+  type ArticleReasoningEffort,
+} from '@/lib/article-job'
 import { forkText } from '@/lib/fork-strings'
 
 interface NotebookContextStats {
@@ -57,8 +64,12 @@ interface ChatPanelProps {
   // Notebook ID for saving notes
   notebookId?: string
   // Source chat only. Text in the composer is extra writing instructions.
-  onGenerateArticle?: (instructions: string) => Promise<void>
+  onGenerateArticle?: (
+    instructions: string,
+    reasoningEffort: ArticleReasoningEffort
+  ) => Promise<void>
   generatingArticle?: boolean
+  articleStartedAt?: number | null
 }
 
 export function ChatPanel({
@@ -81,6 +92,7 @@ export function ChatPanel({
   notebookId,
   onGenerateArticle,
   generatingArticle = false,
+  articleStartedAt = null,
 }: ChatPanelProps) {
   const { t } = useTranslation()
   const [sessionManagerOpen, setSessionManagerOpen] = useState(false)
@@ -232,6 +244,7 @@ export function ChatPanel({
           onModelChange={onModelChange}
           onGenerateArticle={onGenerateArticle}
           generatingArticle={generatingArticle}
+          articleStartedAt={articleStartedAt}
         />
       </CardContent>
     </Card>
@@ -247,8 +260,12 @@ interface ChatComposerProps {
   isStreaming: boolean
   modelOverride?: string
   onModelChange?: (model?: string) => void
-  onGenerateArticle?: (instructions: string) => Promise<void>
+  onGenerateArticle?: (
+    instructions: string,
+    reasoningEffort: ArticleReasoningEffort
+  ) => Promise<void>
   generatingArticle?: boolean
+  articleStartedAt?: number | null
 }
 
 function ChatComposer({
@@ -258,10 +275,21 @@ function ChatComposer({
   onModelChange,
   onGenerateArticle,
   generatingArticle = false,
+  articleStartedAt = null,
 }: ChatComposerProps) {
   const { t, language } = useTranslation()
   const chatInputId = useId()
   const [input, setInput] = useState('')
+  const [effort, setEffort] = useState<ArticleReasoningEffort>(
+    () => readArticleReasoning()
+  )
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!generatingArticle || articleStartedAt == null) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [generatingArticle, articleStartedAt])
 
   // Without a default chat model or a per-session override the request can
   // only fail, so don't offer it (Ask does the same). Unknown while loading.
@@ -285,7 +313,7 @@ function ChatComposer({
     if (!onGenerateArticle || isStreaming || generatingArticle) return
     const instructions = input.trim()
     try {
-      await onGenerateArticle(instructions)
+      await onGenerateArticle(instructions, effort)
       setInput('')
     } catch {
       // The page shows the error. Keep the instructions in the box.
@@ -326,18 +354,41 @@ function ChatComposer({
       )}
 
       {onGenerateArticle && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="w-full"
-          onClick={handleGenerate}
-          disabled={isStreaming || generatingArticle}
-        >
-          {generatingArticle
-            ? forkText(language, 'articleGenerating')
-            : forkText(language, 'articleGenerate')}
-        </Button>
+        <div className="flex gap-2">
+          <select
+            aria-label={forkText(language, 'articleReasoning')}
+            title={forkText(language, 'articleReasoningHint')}
+            className="h-8 shrink-0 rounded-md border border-input bg-popover px-2 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            value={effort}
+            disabled={isStreaming || generatingArticle}
+            onChange={(event) => {
+              const next = event.target.value
+              if (!(ARTICLE_REASONING_EFFORTS as readonly string[]).includes(next)) return
+              const effort = next as ArticleReasoningEffort
+              setEffort(effort)
+              writeArticleReasoning(effort)
+            }}
+          >
+            <option value="low">{forkText(language, 'articleReasoningLow')}</option>
+            <option value="medium">{forkText(language, 'articleReasoningMedium')}</option>
+            <option value="high">{forkText(language, 'articleReasoningHigh')}</option>
+            <option value="xhigh">{forkText(language, 'articleReasoningHighest')}</option>
+          </select>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="min-w-0 flex-1"
+            onClick={handleGenerate}
+            disabled={isStreaming || generatingArticle}
+          >
+            {generatingArticle
+              ? articleStartedAt == null
+                ? forkText(language, 'articleGenerating')
+                : `${forkText(language, 'articleGenerating')} ${formatArticleElapsed(articleStartedAt, now)}`
+              : forkText(language, 'articleGenerate')}
+          </Button>
+        </div>
       )}
 
       <div className="flex gap-2 items-end min-w-0">

@@ -33,7 +33,7 @@
 - `commands/embedding_commands.py`：`embed_note` 只嵌入正文，不改库里的笔记。正文为空就把 `note.embedding` 写成空。`embed_source` 仅在 `full_text` 以同一块开头时去掉它，不改 `full_text`。
 - `tests/test_front_matter.py`、`tests/test_embed_front_matter.py`（新增）：剥离、嵌入收到的是正文、来源、以及只重算笔记的重建。
 - `open_notebook/articles.py`、`prompts/article/system.jinja`、`api/routers/articles.py`、`commands/article_commands.py`（新增）：从来源和来源聊天写网站文章，放进后台任务，存成这条来源的洞察。系统提示是上海当天日期（只作上下文），加上默认 transformation 说明和 Article Draft 的 prompt。模型写出的原文直接保存，代码不补 front matter，也不校验 tag，也不改 `date:`。`api/main.py` 多注册一行这个路由。`commands/__init__.py` 注册 `generate_article`，worker 才会执行。
-- `frontend/src/app/(dashboard)/sources/[id]/page.tsx`、`frontend/src/components/sources/ChatPanel.tsx`、`frontend/src/lib/hooks/use-article-generation.ts`、`frontend/src/lib/article-job.ts`：来源聊天里有「生成文章」按钮。点击后按钮变为「生成中…」，每隔几秒查询任务状态，离开页面不会取消任务。文案在 `fork-strings.ts`，不改 `locales/`。
+- `frontend/src/app/(dashboard)/sources/[id]/page.tsx`、`frontend/src/components/sources/ChatPanel.tsx`、`frontend/src/lib/hooks/use-article-generation.ts`、`frontend/src/lib/article-job.ts`：来源聊天里有「生成文章」按钮，旁边可选思考档位（低 / 中 / 高 / 极高，默认中，记在 localStorage）。点击后按钮变为「生成中…」并显示已用时间，每隔几秒查询任务状态。等满 15 分钟或换一条来源时按钮会松开；离开页面不会取消任务。文案在 `fork-strings.ts`，不改 `locales/`。
 - `open_notebook/domain/notebook.py`：洞察存成笔记时，如果正文开头的 YAML 里有 `title`，笔记标题用它。正文原样保留，包括 front matter。
 
 ## 同步上游
@@ -190,5 +190,10 @@ docker exec "$CONTAINER" \
 | 变量 | 说明 |
 |---|---|
 | `ARTICLE_TRANSFORMATION` | 转换的 **name** 或 **id**。没设时是 `Article Draft`。也可以写标题，例如 `文章草稿` |
+| `ARTICLE_LLM_STREAM` | 没设或空时流式读模型输出。`0` / `false` / `no` / `off` 改回一次取回整段 |
+| `ARTICLE_REASONING_EFFORT` | 思考档位，没设时是 `medium`。留空则不传这个参数。页面上选的档位会覆盖它。只接受 `low`、`medium`、`high`、`xhigh` |
+| `ARTICLE_LLM_TIMEOUT_SECONDS` | 这一次模型调用最多等多久，没设或非法时是 `600`。超时后任务失败，不会再试一次 |
+
+按钮旁的下拉默认是「中」。选更高的档位更慢。模型若不接受 `reasoning_effort`，这一次会去掉该参数再试一次。同一条任务如果已经存过洞察，重试不会再存一份。
 
 转换的 prompt 就是写作规则。不知道的事实按那条 prompt 里的要求写 TBD，不要在代码里另写一套。改 prompt 之后不用改代码，但 prompt 模板有缓存，改完要重启 API。洞察的向量仍走原来的 `embed_insight`，worker 要在跑；文章正文（含 front matter）原样入库，不会在保存前剥掉 front matter。笔记向量仍然按 PR #7 的规则，嵌入时不包含文首 YAML。
