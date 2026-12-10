@@ -169,7 +169,7 @@ export function SyncHome() {
             <div className="space-y-3">
               {notes.map((note) => {
                 const invalid = note.status === 'invalid'
-                const href = siteArticleHref(note.site_post_id)
+                const href = note.status === 'ok' ? siteArticleHref(note.slug) : null
                 const title = note.title.trim() || text('syncUntitled')
                 return (
                   <article
