@@ -14,20 +14,28 @@ function note(partial: Partial<SyncNote> & Pick<SyncNote, 'note_id' | 'status'>)
 }
 
 describe('site article links', () => {
-  it('builds the public path from site_post_id', () => {
-    expect(siteArticleHref('a1b2c3d4-e5f6-7890-abcd-ef1234567890')).toBe(
-      'https://yanjunhao.com/article/a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+  it('builds the public blog path from a slug', () => {
+    expect(siteArticleHref('notes-to-the-site')).toBe(
+      'https://yanjunhao.com/blog/notes-to-the-site',
     )
+    expect(siteArticleHref('a')).toBe('https://yanjunhao.com/blog/a')
+    expect(siteArticleHref('1abc')).toBe('https://yanjunhao.com/blog/1abc')
   })
 
-  it('does not invent a link when the contract gives no slug or id', () => {
+  it('does not invent a link for a missing or unsafe slug', () => {
     expect(siteArticleHref(null)).toBeNull()
     expect(siteArticleHref(undefined)).toBeNull()
     expect(siteArticleHref('')).toBeNull()
     expect(siteArticleHref('   ')).toBeNull()
+    expect(siteArticleHref(' notes-to-the-site ')).toBeNull()
     expect(siteArticleHref('my-post-slug/extra')).toBeNull()
     expect(siteArticleHref('https://example.com/post')).toBeNull()
     expect(siteArticleHref('has space')).toBeNull()
+    expect(siteArticleHref('Notes')).toBeNull()
+    expect(siteArticleHref('-leading')).toBeNull()
+    expect(siteArticleHref('under_score')).toBeNull()
+    expect(siteArticleHref('my.post')).toBeNull()
+    expect(siteArticleHref('../notes')).toBeNull()
   })
 })
 
