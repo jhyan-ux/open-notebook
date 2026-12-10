@@ -52,6 +52,7 @@ export const sourceChatApi = {
       session_id?: string
       messages?: { type: 'human' | 'ai'; content: string }[]
       instructions?: string
+      reasoning_effort?: string
     }
   ) => {
     const response = await apiClient.post<{

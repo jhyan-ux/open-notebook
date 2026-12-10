@@ -119,6 +119,19 @@ NO_PROXY=localhost,127.0.0.1,host.docker.internal,surrealdb,.local
 | `ESPERANTO_TTS_TIMEOUT` | `300` | Worker | Seconds per text-to-speech request during podcast generation. Raise it for slow self-hosted TTS |
 | `ESPERANTO_STT_TIMEOUT` | `300` | API + Worker | Seconds per speech-to-text request made directly through Esperanto. Source transcription uses `CCORE_STT_TIMEOUT` instead |
 | `CCORE_STT_TIMEOUT` | `3600` | Worker | Seconds per speech-to-text request when transcribing audio and video sources |
+| `ARTICLE_LLM_TIMEOUT_SECONDS` | `600` | Worker | Seconds the article-generation model call may take. A blank, invalid, or non-positive value uses 600. For an OpenAI-compatible model this is also the per-request timeout, so the article call is not cut off by `ESPERANTO_LLM_TIMEOUT` |
+
+---
+
+## Article generation
+
+Read by the worker. Restart the worker after changing them.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ARTICLE_LLM_STREAM` | on | Stream the article model call and join the chunks. `0`, `false`, `no`, or `off` waits for the whole reply. A blank value streams |
+| `ARTICLE_REASONING_EFFORT` | `medium` | Reasoning effort sent with the article call: `low`, `medium`, `high`, or `xhigh`. A blank value sends nothing. A value outside that set is ignored. The **思考** / **Thinking** control on the source page overrides this when it sends `reasoning_effort`. If the model rejects the parameter, that call is tried once more without it |
+| `ARTICLE_LLM_TIMEOUT_SECONDS` | `600` | See [Timeouts](#timeouts) |
 
 ---
 

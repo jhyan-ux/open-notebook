@@ -1,0 +1,6 @@
+-- Migration 29: Remember which command wrote an article insight.
+-- source_insight is SCHEMAFULL. A retried generate_article job looks up
+-- command_id and does not save a second copy. Other insights leave it unset.
+
+DEFINE FIELD IF NOT EXISTS command_id ON source_insight TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_source_insight_command_id ON source_insight FIELDS command_id;

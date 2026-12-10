@@ -83,6 +83,7 @@ export default function SourceDetailPage() {
             loadingSessions={chat.loadingSessions}
             onGenerateArticle={article.start}
             generatingArticle={article.generating}
+            articleStartedAt={article.startedAt}
           />
         </div>
       </div>

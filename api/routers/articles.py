@@ -44,6 +44,12 @@ class GenerateArticleRequest(BaseModel):
         "",
         description="Optional extra writing instructions for this request.",
     )
+    reasoning_effort: Optional[Literal["low", "medium", "high", "xhigh"]] = Field(
+        None,
+        description="Thinking effort for this article. Omit to use "
+        "ARTICLE_REASONING_EFFORT (default medium). "
+        "low, medium, high, or xhigh.",
+    )
 
 
 class GenerateArticleResponse(BaseModel):
@@ -70,6 +76,7 @@ def _job_input(
         session_id=session_id,
         messages=messages,
         instructions=request.instructions,
+        reasoning_effort=request.reasoning_effort,
     )
 
 
@@ -79,6 +86,7 @@ def _command_args(job: GenerateArticleInput) -> dict:
         "session_id": job.session_id,
         "messages": [message.model_dump() for message in job.messages],
         "instructions": job.instructions,
+        "reasoning_effort": job.reasoning_effort,
     }
 
 

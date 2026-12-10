@@ -4,14 +4,20 @@ The Article Draft prompt decides the shape. This module no longer asks for
 JSON, retries tags, or writes front matter.
 """
 
+import asyncio
 from datetime import datetime, timezone
+from http.client import RemoteDisconnected
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
+from surreal_commands import ExecutionContext
 from surreal_commands.core.registry import registry
+from surreal_commands.core.retry import build_async_retry_instance
 
 import commands  # noqa: F401  -- registers generate_article
 from commands.article_commands import (
@@ -20,6 +26,7 @@ from commands.article_commands import (
     generate_article_command,
 )
 from open_notebook.articles import (
+    ARTICLE_TRANSPORT_ERRORS,
     ConversationTurn,
     article_today,
     conversation_for_article,
@@ -42,9 +49,62 @@ def _model_message(text: str = ARTICLE, finish: str = "stop") -> AIMessage:
     return AIMessage(content=text, response_metadata={"finish_reason": finish})
 
 
+class RecordingModel:
+    """Stand-in for the LangChain model. Records stream and invoke calls."""
+
+    def __init__(self, message: AIMessage | None = None):
+        self.message = message if message is not None else _model_message()
+        self.calls: list[dict] = []
+        self.extra_body = None
+        self.reject_effort = False
+        self.hang = False
+        self.error: BaseException | None = None
+        self._extra = None
+
+    def bind(self, **kwargs):
+        bound = RecordingModel(self.message)
+        bound.calls = self.calls
+        bound.extra_body = self.extra_body
+        bound.reject_effort = self.reject_effort
+        bound.hang = self.hang
+        bound.error = self.error
+        bound._extra = kwargs.get("extra_body")
+        return bound
+
+    async def _record(self, method: str, messages, kwargs):
+        self.calls.append(
+            {
+                "method": method,
+                "messages": messages,
+                "extra": self._extra,
+                "kwargs": kwargs,
+            }
+        )
+        if self.reject_effort and self._extra and "reasoning_effort" in self._extra:
+            raise RuntimeError(
+                "Error code: 400 - {'error': {'message': "
+                "'reasoning_effort is not supported'}}"
+            )
+        if self.hang:
+            await asyncio.sleep(30)
+        if self.error is not None:
+            raise self.error
+
+    async def astream(self, messages, **kwargs):
+        await self._record("astream", messages, kwargs)
+        yield self.message
+
+    async def ainvoke(self, messages, **kwargs):
+        await self._record("ainvoke", messages, kwargs)
+        return self.message
+
+
 @pytest.fixture(autouse=True)
 def _clear_article_transformation_env(monkeypatch):
     monkeypatch.delenv("ARTICLE_TRANSFORMATION", raising=False)
+    monkeypatch.delenv("ARTICLE_LLM_STREAM", raising=False)
+    monkeypatch.delenv("ARTICLE_REASONING_EFFORT", raising=False)
+    monkeypatch.delenv("ARTICLE_LLM_TIMEOUT_SECONDS", raising=False)
 
 
 def _transformation():
@@ -60,14 +120,14 @@ def _transformation():
 @pytest.fixture
 def article_call():
     source = Source(id="source:memo", title="语音", full_text="memo about hardware")
-    chain = AsyncMock()
-    chain.ainvoke.return_value = _model_message()
+    chain = RecordingModel()
     saved: dict = {}
 
-    async def save(source_id, insight_type, content):
+    async def save(source_id, insight_type, content, command_id=None):
         saved["source_id"] = source_id
         saved["insight_type"] = insight_type
         saved["content"] = content
+        saved["command_id"] = command_id
         return "source_insight:art"
 
     with (
@@ -134,8 +194,12 @@ async def test_generate_saves_the_model_text_unchanged(article_call):
     assert article_call.saved["insight_type"] == "文章草稿"
     assert article_call.saved["source_id"] == "source:memo"
 
-    system = article_call.chain.ainvoke.await_args.args[0][0].content
-    human = article_call.chain.ainvoke.await_args.args[0][1].content
+    assert len(article_call.chain.calls) == 1
+    call = article_call.chain.calls[0]
+    assert call["method"] == "astream"
+    assert call["extra"] == {"reasoning_effort": "medium"}
+    system = call["messages"][0].content
+    human = call["messages"][1].content
     assert system.strip().startswith("今天日期（Asia/Shanghai）：2026-12-08 星期二")
     assert "DEFAULT_PROMPT\n\nTRANSFORMATION_PROMPT" in system
     assert system.index("今天日期") < system.index("DEFAULT_PROMPT")
@@ -155,37 +219,35 @@ async def test_generate_saves_the_model_text_unchanged(article_call):
     assert article_call.provision.await_args.args[2] == "transformation"
     assert article_call.provision.await_args.kwargs.get("max_tokens") == 8192
     assert "structured" not in article_call.provision.await_args.kwargs
-    assert article_call.chain.ainvoke.await_count == 1
+    assert len(article_call.chain.calls) == 1
 
 
 @pytest.mark.asyncio
 async def test_thinking_blocks_are_dropped_and_the_article_is_kept(article_call):
-    article_call.chain.ainvoke.return_value = _model_message(
-        "<think>hidden</think>\n" + ARTICLE
-    )
+    article_call.chain.message = _model_message("<think>hidden</think>\n" + ARTICLE)
     result = await generate_source_article(
         article_call.source, transformation=_transformation()
     )
     assert "<think>" not in result.content
     assert result.content.startswith("---\n")
     assert result.title == "花园"
-    assert article_call.chain.ainvoke.await_count == 1
+    assert len(article_call.chain.calls) == 1
 
 
 @pytest.mark.asyncio
 async def test_truncated_output_is_not_saved(article_call):
-    article_call.chain.ainvoke.return_value = _model_message(finish="length")
+    article_call.chain.message = _model_message(finish="length")
     with pytest.raises(IncompleteGenerationError, match="output limit"):
         await generate_source_article(
             article_call.source, transformation=_transformation()
         )
     article_call.persist.assert_not_awaited()
-    assert article_call.chain.ainvoke.await_count == 1
+    assert len(article_call.chain.calls) == 1
 
 
 @pytest.mark.asyncio
 async def test_empty_output_is_not_saved(article_call):
-    article_call.chain.ainvoke.return_value = _model_message("  \n")
+    article_call.chain.message = _model_message("  \n")
     with pytest.raises(IncompleteGenerationError, match="empty article"):
         await generate_source_article(
             article_call.source, transformation=_transformation()
@@ -200,7 +262,7 @@ async def test_empty_source_does_not_call_the_model(article_call):
         await generate_source_article(
             article_call.source, transformation=_transformation()
         )
-    article_call.chain.ainvoke.assert_not_awaited()
+    assert article_call.chain.calls == []
     article_call.persist.assert_not_awaited()
 
 
@@ -308,6 +370,8 @@ async def test_persist_writes_the_model_text_and_queues_embedding():
     params = saved_call.args[1]
     assert params["insight_type"] == "文章草稿"
     assert params["content"] == content
+    assert params["command_id"] is None
+    assert "command_id" in saved_call.args[0]
     assert "CREATE source_insight" in saved_call.args[0]
     submit.assert_called_once_with(
         "open_notebook",
@@ -349,15 +413,221 @@ def test_generate_article_is_registered_and_retries_at_most_once():
         ConfigurationError,
         InvalidInputError,
         IncompleteGenerationError,
+        TimeoutError,
+        httpx.ReadTimeout,
+        httpx.RemoteProtocolError,
+        RemoteDisconnected,
     ):
         assert permanent in config.stop_on
+    assert set(ARTICLE_TRANSPORT_ERRORS) <= set(config.stop_on)
+
+
+async def _attempts(exc: BaseException) -> int:
+    item = registry.get_command("open_notebook", "generate_article")
+    assert item is not None and item.retry_config is not None
+    config = item.retry_config.model_copy(
+        update={"wait_strategy": "fixed", "wait_time": 0, "wait_min": 0, "wait_max": 0}
+    )
+    attempts = 0
+    retrying = build_async_retry_instance(config)
+    with pytest.raises(type(exc)):
+        async for attempt in retrying:
+            with attempt:
+                attempts += 1
+                raise exc
+    return attempts
+
+
+@pytest.mark.asyncio
+async def test_timeouts_and_dropped_connections_are_not_retried():
+    assert await _attempts(TimeoutError("The model did not finish")) == 1
+    assert await _attempts(httpx.ReadTimeout("timed out")) == 1
+    assert (
+        await _attempts(
+            httpx.RemoteProtocolError("Remote end closed connection without response")
+        )
+        == 1
+    )
+    assert (
+        await _attempts(
+            RemoteDisconnected("Remote end closed connection without response")
+        )
+        == 1
+    )
+    assert await _attempts(RuntimeError("temporary database conflict")) == 2
+
+
+@pytest.mark.asyncio
+async def test_request_reasoning_effort_overrides_the_env(article_call, monkeypatch):
+    monkeypatch.setenv("ARTICLE_REASONING_EFFORT", "high")
+    await generate_source_article(
+        article_call.source,
+        transformation=_transformation(),
+        reasoning_effort="xhigh",
+    )
+    assert article_call.chain.calls[0]["extra"]["reasoning_effort"] == "xhigh"
+
+
+@pytest.mark.asyncio
+async def test_blank_reasoning_env_sends_nothing(article_call, monkeypatch):
+    monkeypatch.setenv("ARTICLE_REASONING_EFFORT", "  ")
+    await generate_source_article(article_call.source, transformation=_transformation())
+    assert article_call.chain.calls[0]["extra"] is None
+
+
+@pytest.mark.asyncio
+async def test_invalid_reasoning_effort_is_rejected_before_the_model(article_call):
+    with pytest.raises(InvalidInputError, match="reasoning_effort"):
+        await generate_source_article(
+            article_call.source,
+            transformation=_transformation(),
+            reasoning_effort="turbo",
+        )
+    assert article_call.chain.calls == []
+
+
+@pytest.mark.asyncio
+async def test_stream_can_be_turned_off(article_call, monkeypatch):
+    monkeypatch.setenv("ARTICLE_LLM_STREAM", "false")
+    await generate_source_article(article_call.source, transformation=_transformation())
+    assert article_call.chain.calls[0]["method"] == "ainvoke"
+
+
+@pytest.mark.asyncio
+async def test_rejected_reasoning_effort_is_retried_without_it(article_call):
+    article_call.chain.reject_effort = True
+    result = await generate_source_article(
+        article_call.source, transformation=_transformation()
+    )
+    assert result.title == "花园"
+    assert len(article_call.chain.calls) == 2
+    assert "reasoning_effort" in article_call.chain.calls[0]["extra"]
+    assert article_call.chain.calls[1]["extra"] is None
+
+
+@pytest.mark.asyncio
+async def test_hung_model_call_fails_with_a_timeout(article_call, monkeypatch):
+    monkeypatch.setenv("ARTICLE_LLM_TIMEOUT_SECONDS", "0.05")
+    article_call.chain.hang = True
+    with pytest.raises(TimeoutError, match="did not finish"):
+        await generate_source_article(
+            article_call.source, transformation=_transformation()
+        )
+    article_call.persist.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_read_timeout_is_not_wrapped(article_call):
+    article_call.chain.error = httpx.ReadTimeout("The read operation timed out")
+    with pytest.raises(httpx.ReadTimeout):
+        await generate_source_article(
+            article_call.source, transformation=_transformation()
+        )
+
+
+@pytest.mark.asyncio
+async def test_wrapped_disconnect_fails_as_the_transport_error(article_call):
+    try:
+        raise httpx.RemoteProtocolError("Remote end closed connection without response")
+    except httpx.RemoteProtocolError as inner:
+        article_call.chain.error = RuntimeError("connection dropped")
+        article_call.chain.error.__cause__ = inner
+    with pytest.raises(httpx.RemoteProtocolError):
+        await generate_source_article(
+            article_call.source, transformation=_transformation()
+        )
+
+
+@pytest.mark.asyncio
+async def test_saved_insight_for_this_command_is_not_written_again(article_call):
+    row = {
+        "id": "source_insight:art",
+        "content": ARTICLE.strip(),
+        "insight_type": "文章草稿",
+    }
+    with patch(
+        "open_notebook.articles.repo_query",
+        new=AsyncMock(return_value=[row]),
+    ):
+        result = await generate_source_article(
+            article_call.source,
+            transformation=_transformation(),
+            command_id="command:1",
+        )
+    assert result.insight_id == "source_insight:art"
+    assert result.content == ARTICLE.strip()
+    assert result.title == "花园"
+    assert article_call.chain.calls == []
+    article_call.persist.assert_not_awaited()
+    article_call.provision.assert_not_awaited()
+
+
+def test_chat_openai_payload_carries_reasoning_effort():
+    # Esperanto's to_langchain() returns ChatOpenAI and does not forward
+    # extra_body. Binding it puts reasoning_effort where the OpenAI SDK
+    # merges extra_body into the top-level chat-completions JSON.
+    model = ChatOpenAI(
+        model="grok-4.7",
+        api_key="test",
+        base_url="https://api.x.ai/v1",
+        use_responses_api=False,
+    )
+    payload = model._get_request_payload(
+        [SystemMessage(content="s"), HumanMessage(content="h")],
+        extra_body={"reasoning_effort": "medium"},
+        timeout=600,
+    )
+    assert payload["extra_body"] == {"reasoning_effort": "medium"}
+    assert payload["timeout"] == 600
+    assert "reasoning" not in payload
+    assert model._use_responses_api(payload) is False
+
+
+@pytest.mark.asyncio
+async def test_command_reuses_an_insight_saved_for_the_same_job():
+    source = Source(id="source:memo", title="语音", full_text="memo")
+    chain = RecordingModel()
+    row = {
+        "id": "source_insight:art",
+        "content": ARTICLE.strip(),
+        "insight_type": "文章草稿",
+    }
+    with (
+        patch(
+            "commands.article_commands.Source.get",
+            new=AsyncMock(return_value=source),
+        ),
+        patch(
+            "open_notebook.articles.provision_langchain_model",
+            new=AsyncMock(return_value=chain),
+        ) as provision,
+        patch(
+            "open_notebook.articles.repo_query",
+            new=AsyncMock(return_value=[row]),
+        ),
+    ):
+        output = await generate_article_command(
+            GenerateArticleInput(
+                source_id="source:memo",
+                execution_context=ExecutionContext(
+                    command_id="command:1",
+                    execution_started_at=datetime.now(timezone.utc),
+                    app_name="open_notebook",
+                    command_name="generate_article",
+                ),
+            )
+        )
+    assert output.success is True
+    assert output.insight_id == "source_insight:art"
+    assert output.title == "花园"
+    provision.assert_not_awaited()
+    assert chain.calls == []
 
 
 @pytest.mark.asyncio
 async def test_command_runs_the_model_and_saves_the_insight():
     source = Source(id="source:memo", title="语音", full_text="memo about hardware")
-    chain = AsyncMock()
-    chain.ainvoke.return_value = _model_message()
+    chain = RecordingModel()
     with (
         patch(
             "commands.article_commands.Source.get",
@@ -400,8 +670,10 @@ async def test_command_runs_the_model_and_saves_the_insight():
     assert saved == ARTICLE.strip()
     assert "publish: true" in saved
     provision.assert_awaited_once()
-    assert chain.ainvoke.await_count == 1
-    human = chain.ainvoke.await_args.args[0][1].content
+    assert len(chain.calls) == 1
+    assert chain.calls[0]["method"] == "astream"
+    assert chain.calls[0]["extra"]["reasoning_effort"] == "medium"
+    human = chain.calls[0]["messages"][1].content
     assert "写成短文" in human
     assert "更短" in human
 
@@ -409,8 +681,7 @@ async def test_command_runs_the_model_and_saves_the_insight():
 @pytest.mark.asyncio
 async def test_command_does_not_save_a_truncated_article():
     source = Source(id="source:memo", title="语音", full_text="memo")
-    chain = AsyncMock()
-    chain.ainvoke.return_value = _model_message(finish="max_tokens")
+    chain = RecordingModel(_model_message(finish="max_tokens"))
     with (
         patch(
             "commands.article_commands.Source.get",
@@ -507,6 +778,7 @@ def test_article_endpoint_returns_a_command_id_without_calling_the_model(client)
             "session_id": None,
             "messages": [{"role": "human", "content": "写成短文"}],
             "instructions": "更短",
+            "reasoning_effort": None,
         },
     )
 
@@ -629,6 +901,35 @@ def test_article_endpoint_hides_unexpected_errors(client):
     assert response.status_code == 500
     assert secret not in response.text
     assert response.json()["detail"] == "Error generating the article"
+
+
+def test_article_endpoint_rejects_an_unknown_reasoning_effort(client):
+    response = client.post(
+        "/api/sources/memo/article",
+        json={"reasoning_effort": "turbo"},
+    )
+    assert response.status_code == 422
+
+
+def test_article_endpoint_queues_the_chosen_reasoning_effort(client):
+    source = Source(id="source:memo", title="语音", full_text="memo")
+    with (
+        patch(
+            "api.routers.articles.get_source_or_404",
+            new=AsyncMock(return_value=("source:memo", source)),
+        ),
+        patch(
+            "api.routers.articles.CommandService.submit_command_job",
+            new=AsyncMock(return_value="command:9"),
+        ) as submit,
+    ):
+        response = client.post(
+            "/api/sources/memo/article",
+            json={"reasoning_effort": "xhigh", "instructions": "更短"},
+        )
+    assert response.status_code == 202
+    assert submit.await_args is not None
+    assert submit.await_args.args[2]["reasoning_effort"] == "xhigh"
 
 
 def test_article_endpoint_maps_a_missing_source_to_404(client):
