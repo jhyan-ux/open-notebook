@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 
 import { brainSyncApi } from '@/lib/api/brain-sync'
 import type { SyncState } from '@/lib/types/brain-sync'
-import { useRunSync, useSyncState } from './use-brain-sync'
+import { usePublishNote, useRunSync, useSyncState } from './use-brain-sync'
 
 vi.mock('@/lib/api/brain-sync', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api/brain-sync')>(
@@ -18,6 +18,8 @@ vi.mock('@/lib/api/brain-sync', async () => {
     brainSyncApi: {
       state: vi.fn(),
       run: vi.fn(),
+      publish: vi.fn(),
+      notebooks: vi.fn(),
     },
   }
 })
@@ -67,7 +69,7 @@ describe('useRunSync', () => {
 
   async function mount() {
     const rendered = renderHook(
-      () => ({ state: useSyncState(), run: useRunSync() }),
+      () => ({ state: useSyncState(), run: useRunSync(), publish: usePublishNote() }),
       { wrapper },
     )
     await waitFor(() => expect(rendered.result.current.state.isSuccess).toBe(true))
@@ -117,5 +119,70 @@ describe('useRunSync', () => {
     await waitFor(() => expect(brainSyncApi.state).toHaveBeenCalledTimes(2))
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.message).not.toHaveBeenCalled()
+  })
+})
+
+describe('usePublishNote', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    vi.mocked(brainSyncApi.state).mockResolvedValue(snapshot)
+  })
+
+  async function mount() {
+    const rendered = renderHook(
+      () => ({ state: useSyncState(), publish: usePublishNote() }),
+      { wrapper },
+    )
+    await waitFor(() => expect(rendered.result.current.state.isSuccess).toBe(true))
+    return rendered
+  }
+
+  it('says which note was synced and reloads status', async () => {
+    vi.mocked(brainSyncApi.publish).mockResolvedValue({ status: 'ok' })
+    const { result } = await mount()
+
+    await act(async () => {
+      await result.current.publish.mutateAsync({ noteId: 'note:vv', title: '一个观点' })
+    })
+
+    await waitFor(() => expect(brainSyncApi.state).toHaveBeenCalledTimes(2))
+    expect(toast.success).toHaveBeenCalledWith(
+      'Synced "一个观点"',
+      expect.objectContaining({ description: undefined }),
+    )
+    expect(brainSyncApi.publish).toHaveBeenCalledWith('note:vv')
+  })
+
+  it('shows the upstream error when publish fails', async () => {
+    vi.mocked(brainSyncApi.publish).mockRejectedValue(httpError(400, 'not_published'))
+    const { result } = await mount()
+
+    await act(async () => {
+      await result.current.publish.mutateAsync({ noteId: 'note:hidden', title: '未公开' }).catch(() => undefined)
+    })
+
+    await waitFor(() => expect(brainSyncApi.state).toHaveBeenCalledTimes(2))
+    expect(toast.error).toHaveBeenCalledWith(
+      'This note was not synced',
+      expect.objectContaining({ description: 'upstream failed' }),
+    )
+  })
+
+  it('refetches after a timeout and does not call it a failure', async () => {
+    vi.mocked(brainSyncApi.publish).mockRejectedValue(timeoutError())
+    const { result } = await mount()
+
+    await act(async () => {
+      await result.current.publish.mutateAsync({ noteId: 'note:vv', title: '一个观点' }).catch(() => undefined)
+    })
+
+    await waitFor(() => expect(brainSyncApi.state).toHaveBeenCalledTimes(2))
+    expect(toast.message).toHaveBeenCalledWith(
+      'The sync may still be running. Status has been refreshed.',
+    )
+    expect(toast.error).not.toHaveBeenCalled()
   })
 })

@@ -7,6 +7,11 @@ const SHANGHAI = 'Asia/Shanghai'
 // lowercase letters, digits, and hyphens, is not a link.
 const SITE_SLUG = /^[a-z0-9][a-z0-9-]*$/
 
+/** Missing `kind` is an article. Only an explicit viewpoint is a viewpoint. */
+export function noteKind(note: { kind?: string | null }): 'article' | 'viewpoint' {
+  return note.kind === 'viewpoint' ? 'viewpoint' : 'article'
+}
+
 export function siteArticleHref(slug: string | null | undefined): string | null {
   if (!slug || !SITE_SLUG.test(slug)) return null
   return `https://yanjunhao.com/blog/${slug}`

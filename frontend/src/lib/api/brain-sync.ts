@@ -1,7 +1,8 @@
 import { isAxiosError } from 'axios'
 
 import apiClient from '@/lib/api/client'
-import type { SyncAvailability, SyncState } from '@/lib/types/brain-sync'
+import { syncNotebooksFrom } from '@/lib/sync-notebooks'
+import type { SyncAvailability, SyncNotebooks, SyncState } from '@/lib/types/brain-sync'
 
 export const brainSyncApi = {
   state: async () => {
@@ -12,6 +13,16 @@ export const brainSyncApi = {
   run: async () => {
     const response = await apiClient.post<Record<string, unknown>>('/brain/sync/run', {})
     return response.data
+  },
+
+  publish: async (noteId: string) => {
+    const response = await apiClient.post<unknown>('/brain/sync/publish', { note_id: noteId })
+    return response.data
+  },
+
+  notebooks: async (): Promise<SyncNotebooks> => {
+    const response = await apiClient.get<unknown>('/brain/sync/notebooks')
+    return syncNotebooksFrom(response.data)
   },
 }
 

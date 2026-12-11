@@ -2,15 +2,16 @@
 
 import { AlertTriangle, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 
-import { formatShanghai, notesForDisplay, siteArticleHref } from '@/components/sync/format'
+import { formatShanghai, noteKind, notesForDisplay, siteArticleHref } from '@/components/sync/format'
 import { SyncStatusBadge } from '@/components/sync/SyncStatusBadge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { syncAvailability, syncErrorMessage, syncIsRunning } from '@/lib/api/brain-sync'
 import { forkText, type ForkStringKey } from '@/lib/fork-strings'
-import { useRunSync, useSyncState } from '@/lib/hooks/use-brain-sync'
+import { usePublishNote, useRunSync, useSyncNotebooks, useSyncState } from '@/lib/hooks/use-brain-sync'
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { useTranslation } from '@/lib/hooks/use-translation'
+import { DEFAULT_SYNC_NOTEBOOKS } from '@/lib/sync-notebooks'
 import type { SyncLastRun, SyncLastRunCounts } from '@/lib/types/brain-sync'
 import { cn } from '@/lib/utils'
 
@@ -32,6 +33,11 @@ const STATUS_LABEL: Record<string, ForkStringKey> = {
   pending: 'syncStatusPending',
   hidden: 'syncStatusHidden',
   conflict: 'syncStatusConflict',
+}
+
+const KIND_LABEL: Record<'article' | 'viewpoint', ForkStringKey> = {
+  article: 'syncKindArticle',
+  viewpoint: 'syncKindViewpoint',
 }
 
 const AVAILABILITY_COPY: Record<
@@ -61,10 +67,14 @@ export function SyncHome() {
     forkText(language, key, vars)
   const { openModal } = useModalManager()
   const state = useSyncState()
+  const notebooks = useSyncNotebooks()
   const run = useRunSync()
+  const publish = usePublishNote()
+  const names = notebooks.data ?? DEFAULT_SYNC_NOTEBOOKS
   const data = state.data
   const unavailable = syncAvailability(state.error)
   const busy = Boolean(data?.running) || run.isPending
+  const publishingId = publish.isPending ? publish.variables?.noteId : undefined
   const notes = notesForDisplay(data?.notes ?? [])
   const lastRun = data?.last_run ?? null
   const when = lastRun?.finished_at || lastRun?.started_at
@@ -73,7 +83,9 @@ export function SyncHome() {
     <div className="px-6 py-6 space-y-6">
       <header className="space-y-1">
         <h1 className="font-display text-2xl font-bold tracking-tight">{text('syncTitle')}</h1>
-        <p className="text-muted-foreground">{text('syncSubtitle')}</p>
+        <p className="text-muted-foreground">
+          {text('syncSubtitle', { article: names.article, viewpoint: names.viewpoint })}
+        </p>
       </header>
 
       {state.isLoading && !data ? (
@@ -169,13 +181,16 @@ export function SyncHome() {
             <div className="space-y-3">
               {notes.map((note) => {
                 const invalid = note.status === 'invalid'
+                const kind = noteKind(note)
                 const href = note.status === 'ok' ? siteArticleHref(note.slug) : null
                 const title = note.title.trim() || text('syncUntitled')
+                const publishing = publishingId === note.note_id
                 return (
                   <article
                     key={note.note_id}
                     data-testid="sync-note"
                     data-status={note.status}
+                    data-kind={kind}
                     className={cn(
                       'space-y-2 rounded-lg border p-4',
                       invalid ? 'border-warn bg-warn-tint' : 'bg-card',
@@ -189,6 +204,7 @@ export function SyncHome() {
                       >
                         {title}
                       </button>
+                      <span className="text-xs text-muted-foreground">{text(KIND_LABEL[kind])}</span>
                       <SyncStatusBadge status={note.status} label={statusLabel(note.status, text)} />
                       {href ? (
                         <a
@@ -201,6 +217,17 @@ export function SyncHome() {
                           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
                       ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="ml-auto shrink-0"
+                        disabled={busy || publish.isPending}
+                        onClick={() => publish.mutate({ noteId: note.note_id, title })}
+                      >
+                        {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                        {publishing ? text('syncPublishing') : text('syncPublish')}
+                      </Button>
                     </div>
                     {note.reason ? (
                       <p
@@ -227,7 +254,9 @@ export function SyncHome() {
         </>
       ) : null}
 
-      <p className="text-sm text-muted-foreground">{text('syncFootnote')}</p>
+      <p className="text-sm text-muted-foreground">
+        {text('syncFootnote', { article: names.article, viewpoint: names.viewpoint })}
+      </p>
     </div>
   )
 }
