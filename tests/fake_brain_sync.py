@@ -89,6 +89,24 @@ def sample_state(*, running: bool = False) -> dict[str, Any]:
                 "site_post_id": None,
                 "last_synced_at": None,
             },
+            {
+                "note_id": "note:vvpending11111111",
+                "title": "一个观点",
+                "status": "pending",
+                "reason": "等待同步",
+                "kind": "viewpoint",
+                "site_post_id": None,
+                "last_synced_at": None,
+            },
+            {
+                "note_id": "note:vvhidden111111111",
+                "title": "未公开的观点",
+                "status": "hidden",
+                "reason": "publish 不是 true",
+                "kind": "viewpoint",
+                "site_post_id": None,
+                "last_synced_at": None,
+            },
         ],
         "conflicts": [],
         "mappings": [
@@ -212,6 +230,9 @@ class _Handler(BaseHTTPRequestHandler):
         if parsed.path == "/sync/run" and self.command == "POST":
             self._run(server)
             return
+        if parsed.path == "/sync/publish" and self.command == "POST":
+            self._publish(server, body)
+            return
         self._send_json(404, {"error": "not found", "code": "not_found"})
 
     def _state(self, server: FakeBrainSync) -> None:
@@ -280,6 +301,46 @@ class _Handler(BaseHTTPRequestHandler):
                 "memories_written": [],
             }
         self._send_json(200, payload)
+
+    def _publish(self, server: FakeBrainSync, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            self._send_json(
+                400, {"error": "note_id is required", "code": "invalid_note"}
+            )
+            return
+        note_id = payload.get("note_id") if isinstance(payload, dict) else None
+        if not isinstance(note_id, str) or not note_id:
+            self._send_json(
+                400, {"error": "note_id is required", "code": "invalid_note"}
+            )
+            return
+        with server.lock:
+            notes = server.state.get("notes")
+            match = None
+            if isinstance(notes, list):
+                match = next(
+                    (
+                        item
+                        for item in notes
+                        if isinstance(item, dict) and item.get("note_id") == note_id
+                    ),
+                    None,
+                )
+            if not isinstance(match, dict):
+                self._send_json(404, {"error": "note not found", "code": "not_found"})
+                return
+            # hidden means publish is not true. Viewpoints fail the write.
+            if match.get("status") == "hidden":
+                self._send_json(
+                    400,
+                    {"error": "publish 不是 true", "code": "not_published"},
+                )
+                return
+            match["status"] = "ok"
+            match["reason"] = ""
+            self._send_json(200, {"note_id": note_id, "status": "ok"})
 
 
 def _base_url(address: tuple[Any, ...] | str) -> str:

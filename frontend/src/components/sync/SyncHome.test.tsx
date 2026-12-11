@@ -9,6 +9,7 @@ import { SyncStatusBadge } from './SyncStatusBadge'
 const harness = vi.hoisted(() => ({
   openModal: vi.fn(),
   run: vi.fn(),
+  publish: vi.fn(),
   state: {
     data: undefined as SyncState | undefined,
     isLoading: false,
@@ -18,6 +19,12 @@ const harness = vi.hoisted(() => ({
   mutation: {
     isPending: false,
     error: null as unknown,
+  },
+  publishPending: false,
+  publishNoteId: undefined as string | undefined,
+  notebooks: {
+    article: '网站文章',
+    viewpoint: 'cf-export-viewpoints',
   },
 }))
 
@@ -33,10 +40,16 @@ vi.mock('@/lib/hooks/use-modal-manager', () => ({
 
 vi.mock('@/lib/hooks/use-brain-sync', () => ({
   useSyncState: () => harness.state,
+  useSyncNotebooks: () => ({ data: harness.notebooks }),
   useRunSync: () => ({
     mutate: harness.run,
     isPending: harness.mutation.isPending,
     error: harness.mutation.error,
+  }),
+  usePublishNote: () => ({
+    mutate: harness.publish,
+    isPending: harness.publishPending,
+    variables: harness.publishNoteId ? { noteId: harness.publishNoteId, title: '' } : undefined,
   }),
 }))
 
@@ -114,6 +127,24 @@ const stateData: SyncState = {
       slug: 'undated-draft',
       last_synced_at: null,
     },
+    {
+      note_id: 'note:vvpending11111111',
+      title: '一个观点',
+      status: 'pending',
+      reason: '等待同步',
+      kind: 'viewpoint',
+      site_post_id: null,
+      last_synced_at: null,
+    },
+    {
+      note_id: 'note:vvhidden111111111',
+      title: '未公开的观点',
+      status: 'hidden',
+      reason: 'publish 不是 true',
+      kind: 'viewpoint',
+      site_post_id: null,
+      last_synced_at: null,
+    },
   ],
   conflicts: [],
   mappings: [],
@@ -135,6 +166,10 @@ describe('SyncHome', () => {
   beforeEach(() => {
     harness.openModal.mockReset()
     harness.run.mockReset()
+    harness.publish.mockReset()
+    harness.publishPending = false
+    harness.publishNoteId = undefined
+    harness.notebooks = { article: '网站文章', viewpoint: 'cf-export-viewpoints' }
     harness.state.data = stateData
     harness.state.isLoading = false
     harness.state.isError = false
@@ -156,6 +191,7 @@ describe('SyncHome', () => {
     const rows = screen.getAllByTestId('sync-note')
     expect(rows[0]).toHaveAttribute('data-status', 'invalid')
     expect(rows[0].className).toContain('bg-warn-tint')
+    expect(within(rows[0]).getByText('Format error')).toBeInTheDocument()
     expect(within(rows[0]).getByText('date 必须是 YYYY-MM-DD')).toBeInTheDocument()
     expect(within(rows[0]).queryByRole('link')).toBeNull()
 
@@ -165,6 +201,7 @@ describe('SyncHome', () => {
 
     const hidden = rows.find((row) => row.getAttribute('data-status') === 'hidden')
     expect(hidden).toBeTruthy()
+    expect(within(hidden as HTMLElement).getByText('Not published')).toBeInTheDocument()
     expect(within(hidden as HTMLElement).queryByRole('link')).toBeNull()
 
     const pending = rows.find((row) => row.getAttribute('data-status') === 'pending')
@@ -175,6 +212,38 @@ describe('SyncHome', () => {
     expect(missing).toBeTruthy()
     expect(missing).toHaveAttribute('data-status', 'ok')
     expect(within(missing as HTMLElement).queryByRole('link')).toBeNull()
+
+    const legacy = rows.find((row) => within(row).queryByText('把笔记写到网站上'))
+    expect(legacy).toHaveAttribute('data-kind', 'article')
+    expect(within(legacy as HTMLElement).getByText('Article')).toBeInTheDocument()
+
+    const viewpoint = rows.find((row) => row.getAttribute('data-kind') === 'viewpoint' && row.getAttribute('data-status') === 'pending')
+    expect(viewpoint).toBeTruthy()
+    expect(within(viewpoint as HTMLElement).getByText('Viewpoint')).toBeInTheDocument()
+    expect(within(viewpoint as HTMLElement).getByText('Pending')).toBeInTheDocument()
+    expect(screen.getAllByText(/cf-export-viewpoints/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/网站文章/).length).toBeGreaterThan(0)
+  })
+
+  it('publishes the note whose button was clicked', () => {
+    render(<SyncHome />)
+    const viewpoint = screen
+      .getAllByTestId('sync-note')
+      .find((row) => within(row).queryByText('一个观点'))
+    fireEvent.click(within(viewpoint as HTMLElement).getByRole('button', { name: 'Sync this note' }))
+    expect(harness.publish).toHaveBeenCalledWith({
+      noteId: 'note:vvpending11111111',
+      title: '一个观点',
+    })
+  })
+
+  it('disables every note button while one publish is in progress', () => {
+    harness.publishPending = true
+    harness.publishNoteId = 'note:vvpending11111111'
+    render(<SyncHome />)
+    const publishing = screen.getByRole('button', { name: 'Syncing this note' })
+    expect(publishing).toBeDisabled()
+    expect(screen.getAllByRole('button', { name: 'Sync this note' }).every((button) => button.hasAttribute('disabled'))).toBe(true)
   })
 
   it('opens the note when its title is clicked', () => {

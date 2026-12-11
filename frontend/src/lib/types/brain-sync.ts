@@ -8,6 +8,14 @@ export interface SyncNote {
   site_post_id: string | null
   slug?: string | null
   last_synced_at: string | null
+  // brain-sync adds this. Missing, empty, or anything other than "viewpoint"
+  // is an article, so an older payload keeps the previous list.
+  kind?: string | null
+}
+
+export interface SyncNotebooks {
+  article: string
+  viewpoint: string
 }
 
 export interface SyncLastRunCounts {

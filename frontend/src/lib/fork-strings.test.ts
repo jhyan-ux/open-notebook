@@ -25,6 +25,25 @@ describe('forkLocale', () => {
     expect(forkText('zh-CN', 'graphActionHint')).toContain('不改笔记')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('publish: true')
     expect(forkText('zh-CN', 'syncFootnote')).toContain('source 不会同步')
+    expect(forkText('zh-CN', 'syncStatusOk')).toBe('已同步')
+    expect(forkText('zh-CN', 'syncStatusPending')).toBe('待同步')
+    expect(forkText('zh-CN', 'syncStatusInvalid')).toBe('格式错误')
+    expect(forkText('zh-CN', 'syncStatusHidden')).toBe('未公开')
+    expect(forkText('zh-CN', 'syncKindArticle')).toBe('文章')
+    expect(forkText('zh-CN', 'syncKindViewpoint')).toBe('观点')
+    expect(forkText('zh-CN', 'syncPublish')).toBe('同步这篇')
+    expect(forkText('zh-CN', 'syncPublishing')).toBe('正在同步这篇')
+    expect(forkText('zh-CN', 'syncPublishFailed')).toBe('这篇没有同步')
+    expect(forkText('zh-CN', 'syncPublishOk', { title: '一个观点' })).toBe('已同步「一个观点」')
+    expect(
+      forkText('zh-CN', 'syncSubtitle', {
+        article: '网站文章',
+        viewpoint: 'cf-export-viewpoints',
+      }),
+    ).toBe('「网站文章」里的文章，和「cf-export-viewpoints」里的观点，以及它们有没有写到网站上。')
+    expect(forkText('en-US', 'syncStatusHidden')).toBe('Not published')
+    expect(forkText('en-US', 'syncStatusInvalid')).toBe('Format error')
+    expect(forkText('en-US', 'syncPublishFailed')).toBe('This note was not synced')
     expect(forkText('zh-CN', 'syncMayStillBeRunning')).toBe('同步可能仍在进行，已刷新状态')
     expect(forkText('en-US', 'syncMayStillBeRunning')).toBe(
       'The sync may still be running. Status has been refreshed.',

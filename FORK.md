@@ -19,7 +19,7 @@
 - `frontend/src/lib/fork-strings.ts`（新增）：语音页、同步页、知识图谱和侧边栏文案。
 - `frontend/src/lib/api/brain-voice.ts`、`frontend/src/lib/hooks/use-brain-voice.ts`、`frontend/src/lib/types/brain-voice.ts`（新增）：请求和类型。
 - `tests/fake_voice_receiver.py`、`tests/test_brain_voice_proxy.py`（新增）：只在测试里用的假 voice-receiver，不进运行时。
-- `api/routers/brain_sync.py`（新增）：只转发 `GET /api/brain/sync/state` → `/sync/state` 和 `POST /api/brain/sync/run` → `/sync/run`。
+- `api/routers/brain_sync.py`（新增）：转发 `GET /api/brain/sync/state` → `/sync/state`、`POST /api/brain/sync/run` → `/sync/run`，以及 `POST /api/brain/sync/publish` → `/sync/publish`（正文只留 `{"note_id": "..."}`）。`GET /api/brain/sync/notebooks` 只返回本页用的两个笔记本名，不请求 brain-sync。
 - `frontend/src/app/(dashboard)/sync/page.tsx`（新增）、`frontend/src/components/sync/*`（新增）：同步页。
 - `frontend/src/lib/api/brain-sync.ts`、`frontend/src/lib/hooks/use-brain-sync.ts`、`frontend/src/lib/types/brain-sync.ts`（新增）：请求和类型。
 - `tests/fake_brain_sync.py`、`tests/test_brain_sync_proxy.py`（新增）：只在测试里用的假 brain-sync，不进运行时。
@@ -84,12 +84,16 @@ Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*` 和 `/
 
 | 变量 | 说明 |
 |---|---|
-| `BRAIN_GRAPH_URL` | brain-sync 内网管理地址，例如 `http://brain-sync:8790`。没设置时 `/api/brain/sync/*` 返回 503 |
+| `BRAIN_GRAPH_URL` | brain-sync 内网管理地址，例如 `http://brain-sync:8790`。没设置时 `/api/brain/sync/state`、`/run`、`/publish` 返回 503。`/notebooks` 仍返回笔记本名 |
 | `BRAIN_TOKEN` | 转发给 brain-sync 的 `Authorization: Bearer`。与 brain-sync 容器里的同名变量用同一个值。不会返回给浏览器，也不会写进日志 |
+| `SYNC_ARTICLE_NOTEBOOK` | 同步页上文章笔记本的名字，默认 `网站文章`。只改页面说明，不传给 brain-sync |
+| `SYNC_VIEWPOINT_NOTEBOOK` | 同步页上观点笔记本的名字，默认 `cf-export-viewpoints`。只改页面说明，不传给 brain-sync |
 
 两个都没配齐时，同步页显示「同步服务还没配置」，而不是登录失败。连不上 8790，或读取状态在 5 秒内没有响应时，显示「同步服务连不上」，同样不是 401。手动同步会等上游写完再返回，读取超时是 120 秒；连接失败仍是同一个 503。brain-sync 返回 401 时也改成 503，避免浏览器把笔记本登出。已经有一轮在跑时，下游的 409 原样返回，页面提示稍后刷新。无论同步请求成功还是失败，页面都会重新拉取状态。浏览器自己等超时时，提示同步可能仍在进行。
 
-请求 brain-sync 时同样不走 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`，也不跟随重定向。同步路由不在密码豁免名单里。只转发上面两条；`/sync/publish`、`/sync/import` 和其他路径不会经这个代理出去。
+请求 brain-sync 时同样不走 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`，也不跟随重定向。同步路由不在密码豁免名单里。转发 `/sync/state`、`/sync/run` 和 `/sync/publish`。`/sync/import` 和其他路径不会经这个代理出去。
+
+`/sync/state` 里每条笔记可以带 `kind`：`article` 或 `viewpoint`。没有 `kind`，或者值不是 `viewpoint`，页面都当成文章。brain-sync 还没加这个字段时，列表和以前一样，全部显示为文章。观点和文章用同一套状态：已同步、待同步、格式错误、未公开。未公开就是 `hidden`，表示 `publish` 不是 true。每条笔记有「同步这篇」，请求 `POST /sync/publish`，正文是 `{"note_id":"..."}`。成功会提示已同步；失败会带上 brain-sync 返回的原因（观点笔记 `publish` 不是 true 时就是这种失败）。无论成功还是失败，页面都会重新拉取状态。发布和「立即同步」一样，最多等 120 秒。`note_id` 必须是 `note:` 加一段字母数字，否则这里直接 400，不会发给 brain-sync。
 
 知识图谱用同一组 `BRAIN_GRAPH_URL` 和 `BRAIN_TOKEN`，不另设地址，也不把 token 交给浏览器。`GET /api/brain/graph` 对应 brain-sync 的 `GET /graph`，`POST /api/brain/graph/edges/{a}/{b}/status` 对应 `POST /edges/{a}/{b}/status`。其它路径不会被转发。连不上、超时（5 秒）或下游重定向时返回 `502 {"detail":"brain-sync unavailable"}`，页面显示「图谱服务连不上」，不是登录失败。没配齐环境变量时返回 503，页面显示还没配置。确认和忽略只写关联状态，不改笔记。
 

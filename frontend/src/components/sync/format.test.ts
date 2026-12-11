@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatShanghai, notesForDisplay, siteArticleHref } from './format'
+import { formatShanghai, noteKind, notesForDisplay, siteArticleHref } from './format'
 import type { SyncNote } from '@/lib/types/brain-sync'
 
 function note(partial: Partial<SyncNote> & Pick<SyncNote, 'note_id' | 'status'>): SyncNote {
@@ -36,6 +36,17 @@ describe('site article links', () => {
     expect(siteArticleHref('under_score')).toBeNull()
     expect(siteArticleHref('my.post')).toBeNull()
     expect(siteArticleHref('../notes')).toBeNull()
+  })
+})
+
+describe('note kind', () => {
+  it('treats a missing or unknown kind as an article', () => {
+    expect(noteKind({ kind: undefined })).toBe('article')
+    expect(noteKind({ kind: null })).toBe('article')
+    expect(noteKind({ kind: '' })).toBe('article')
+    expect(noteKind({ kind: 'article' })).toBe('article')
+    expect(noteKind({ kind: 'ARTICLE' })).toBe('article')
+    expect(noteKind({ kind: 'viewpoint' })).toBe('viewpoint')
   })
 })
 

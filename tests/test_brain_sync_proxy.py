@@ -47,6 +47,32 @@ def client(brain, monkeypatch):
     return _client_for(brain, monkeypatch)
 
 
+def test_notebook_names_default_and_can_be_renamed(monkeypatch):
+    monkeypatch.delenv("SYNC_ARTICLE_NOTEBOOK", raising=False)
+    monkeypatch.delenv("SYNC_VIEWPOINT_NOTEBOOK", raising=False)
+    client = TestClient(_app())
+    defaults = client.get("/api/brain/sync/notebooks")
+    assert defaults.status_code == 200
+    assert defaults.headers["cache-control"] == "no-store"
+    assert defaults.json() == {
+        "article": "网站文章",
+        "viewpoint": "cf-export-viewpoints",
+    }
+
+    monkeypatch.setenv("SYNC_ARTICLE_NOTEBOOK", "  Articles  ")
+    monkeypatch.setenv("SYNC_VIEWPOINT_NOTEBOOK", "viewpoints")
+    assert client.get("/api/brain/sync/notebooks").json() == {
+        "article": "Articles",
+        "viewpoint": "viewpoints",
+    }
+
+    monkeypatch.setenv("SYNC_ARTICLE_NOTEBOOK", "   ")
+    monkeypatch.setenv("SYNC_VIEWPOINT_NOTEBOOK", "")
+    blank = client.get("/api/brain/sync/notebooks").json()
+    assert blank["article"] == "网站文章"
+    assert blank["viewpoint"] == "cf-export-viewpoints"
+
+
 def test_timeout_is_five_seconds():
     assert brain_sync._TIMEOUT.connect == 5.0
     assert brain_sync._TIMEOUT.read == 5.0
@@ -236,9 +262,87 @@ def test_redirect_is_not_followed(client, brain):
     assert "location" not in {name.lower() for name in response.headers}
 
 
+def test_publish_forwards_one_note_and_drops_extra_fields(client, brain):
+    published = client.post(
+        "/api/brain/sync/publish",
+        json={"note_id": "note:vvpending11111111", "kind": "viewpoint"},
+    )
+    assert published.status_code == 200
+    assert published.json()["status"] == "ok"
+    assert brain.seen[-1]["path"] == "/sync/publish"
+    assert brain.seen[-1]["method"] == "POST"
+    assert brain.seen[-1]["authorization"] == f"Bearer {TOKEN}"
+    assert brain.seen[-1]["body"] == '{"note_id": "note:vvpending11111111"}'
+
+    state = client.get("/api/brain/sync/state")
+    notes = state.json()["notes"]
+    assert "kind" not in notes[0]
+    viewpoint = next(
+        note for note in notes if note["note_id"] == "note:vvpending11111111"
+    )
+    assert viewpoint["kind"] == "viewpoint"
+    assert viewpoint["status"] == "ok"
+
+
+def test_publish_passes_through_a_hidden_note_error(client, brain):
+    response = client.post(
+        "/api/brain/sync/publish",
+        json={"note_id": "note:vvhidden111111111"},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "publish 不是 true"
+    assert response.json()["code"] == "not_published"
+    assert brain.seen[-1]["path"] == "/sync/publish"
+
+    state = client.get("/api/brain/sync/state")
+    hidden = next(
+        note
+        for note in state.json()["notes"]
+        if note["note_id"] == "note:vvhidden111111111"
+    )
+    assert hidden["status"] == "hidden"
+
+
+def test_publish_passes_through_an_unknown_note(client, brain):
+    response = client.post("/api/brain/sync/publish", json={"note_id": "note:missing"})
+    assert response.status_code == 404
+    assert brain.seen[-1]["path"] == "/sync/publish"
+
+
+def test_publish_uses_the_run_timeout(brain, monkeypatch):
+    seen: list[httpx.Timeout] = []
+    real = httpx.AsyncClient
+
+    def capture(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        timeout = kwargs.get("timeout")
+        if isinstance(timeout, httpx.Timeout):
+            seen.append(timeout)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", capture)
+    client = _client_for(brain, monkeypatch)
+    response = client.post(
+        "/api/brain/sync/publish", json={"note_id": "note:vvpending11111111"}
+    )
+    assert response.status_code == 200
+    assert seen[-1].read == 120.0
+    assert seen[-1].connect == 5.0
+
+
+def test_invalid_publish_body_is_not_forwarded(client, brain):
+    missing = client.post("/api/brain/sync/publish", json={})
+    assert missing.status_code == 400
+    assert missing.json()["code"] == "invalid_note"
+    traversal = client.post("/api/brain/sync/publish", json={"note_id": "../secret"})
+    assert traversal.status_code == 400
+    blank = client.post("/api/brain/sync/publish", json={"note_id": "   "})
+    assert blank.status_code == 400
+    assert brain.seen == []
+
+
 def test_does_not_forward_routes_outside_the_whitelist(client, brain):
-    publish = client.post("/api/brain/sync/publish", json={"note_id": "note:abc"})
-    assert publish.status_code == 404
+    imported = client.post("/api/brain/sync/import", json={})
+    assert imported.status_code == 404
     resolve = client.post("/api/brain/sync/conflicts/note:abc/resolve")
     assert resolve.status_code == 404
     assert brain.seen == []
@@ -264,6 +368,7 @@ def test_notebook_password_still_protects_sync_routes(monkeypatch):
     blocked = guarded.get("/api/brain/sync/state")
     assert blocked.status_code == 401
     assert blocked.json()["detail"] == "Missing authorization header"
+    assert guarded.get("/api/brain/sync/notebooks").status_code == 401
 
     allowed = guarded.get(
         "/api/brain/sync/state",
@@ -271,6 +376,12 @@ def test_notebook_password_still_protects_sync_routes(monkeypatch):
     )
     assert allowed.status_code == 503
     assert allowed.json()["code"] == "sync_not_configured"
+    names = guarded.get(
+        "/api/brain/sync/notebooks",
+        headers={"Authorization": "Bearer notebook-secret"},
+    )
+    assert names.status_code == 200
+    assert names.json()["viewpoint"] == "cf-export-viewpoints"
 
 
 def test_router_is_registered_and_not_auth_exempt():
@@ -279,6 +390,8 @@ def test_router_is_registered_and_not_auth_exempt():
     paths = {getattr(route, "path", "") for route in app.routes}
     assert "/api/brain/sync/state" in paths
     assert "/api/brain/sync/run" in paths
+    assert "/api/brain/sync/publish" in paths
+    assert "/api/brain/sync/notebooks" in paths
 
     found = False
     for middleware in app.user_middleware:
