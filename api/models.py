@@ -663,6 +663,7 @@ SupportedProvider = Literal[
     "voyage",
     "elevenlabs",
     "deepgram",
+    "volcengine",
     "ollama",
     "omlx",
     "azure",
@@ -761,6 +762,18 @@ class CreateCredentialRequest(BaseModel):
     num_ctx: Optional[int] = Field(
         None, description="Context window size (Ollama only; defaults to 8192)"
     )
+    app_key: Optional[str] = Field(
+        None, description="Volcengine legacy App Key (stored encrypted)"
+    )
+    access_key: Optional[str] = Field(
+        None, description="Volcengine legacy Access Key (stored encrypted)"
+    )
+    resource_id: Optional[str] = Field(
+        None, description="Volcengine X-Api-Resource-Id (default volc.seedasr.auc)"
+    )
+    enable_speaker_info: Optional[bool] = Field(
+        None, description="Volcengine speaker diarization (off by default)"
+    )
 
     @model_validator(mode="after")
     def _validate_provider_required_fields(self):
@@ -789,6 +802,18 @@ class UpdateCredentialRequest(BaseModel):
     num_ctx: Optional[int] = Field(
         None, description="Context window size (Ollama only; defaults to 8192)"
     )
+    app_key: Optional[str] = Field(
+        None, description="Volcengine legacy App Key (stored encrypted)"
+    )
+    access_key: Optional[str] = Field(
+        None, description="Volcengine legacy Access Key (stored encrypted)"
+    )
+    resource_id: Optional[str] = Field(
+        None, description="Volcengine X-Api-Resource-Id; null clears it"
+    )
+    enable_speaker_info: Optional[bool] = Field(
+        None, description="Volcengine speaker diarization"
+    )
 
 
 class CredentialResponse(BaseModel):
@@ -809,7 +834,11 @@ class CredentialResponse(BaseModel):
     location: Optional[str] = None
     credentials_path: Optional[str] = None
     num_ctx: Optional[int] = None
+    resource_id: Optional[str] = None
+    enable_speaker_info: bool = False
     has_api_key: bool = False
+    has_app_key: bool = False
+    has_access_key: bool = False
     created: str
     updated: str
     model_count: int = 0

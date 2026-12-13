@@ -13,6 +13,11 @@ export interface CredentialFormValues {
   isVertex: boolean
   isOllama: boolean
   isAzure: boolean
+  isVolcengine?: boolean
+  appKey?: string
+  accessKey?: string
+  resourceId?: string
+  enableSpeakerInfo?: boolean
 }
 
 /**
@@ -47,6 +52,20 @@ export function buildCredentialUpdatePayload(
   if (values.isAzure && values.apiVersion !== (credential.api_version || '')) {
     // empty clears it, and the backend falls back to the default version
     data.api_version = values.apiVersion.trim() || null
+  }
+  if (values.isVolcengine) {
+    const appKey = (values.appKey || '').trim()
+    const accessKey = (values.accessKey || '').trim()
+    if (appKey) data.app_key = appKey
+    if (accessKey) data.access_key = accessKey
+    const resourceId = values.resourceId || ''
+    if (resourceId !== (credential.resource_id || '')) {
+      data.resource_id = resourceId.trim() || null
+    }
+    const diarize = Boolean(values.enableSpeakerInfo)
+    if (diarize !== Boolean(credential.enable_speaker_info)) {
+      data.enable_speaker_info = diarize
+    }
   }
   return data
 }

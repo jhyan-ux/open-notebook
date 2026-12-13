@@ -23,6 +23,14 @@ from open_notebook.ai.model_discovery import (
     fetch_anthropic_model_ids,
 )
 from open_notebook.ai.provider_registry import PROVIDERS
+from open_notebook.ai.providers.volcengine_stt import (
+    MODEL_NAME as VOLCENGINE_MODEL_NAME,
+)
+from open_notebook.ai.providers.volcengine_stt import (
+    register_volcengine_speech_to_text,
+)
+
+register_volcengine_speech_to_text()
 from open_notebook.domain.credential import Credential
 from open_notebook.utils.encryption import (
     DEFAULT_ENCRYPTION_KEY,
@@ -62,6 +70,15 @@ PROVIDER_MODALITIES: Dict[str, List[str]] = {
 # =============================================================================
 
 
+def _secret_text(value: Any) -> str:
+    """Plain text of a SecretStr, without logging it."""
+    if value is None:
+        return ""
+    if hasattr(value, "get_secret_value"):
+        return str(value.get_secret_value() or "").strip()
+    return str(value).strip()
+
+
 def require_encryption_key() -> None:
     """Raise ValueError if encryption key is not configured."""
     if not get_secret_from_env("OPEN_NOTEBOOK_ENCRYPTION_KEY"):
@@ -91,7 +108,11 @@ def credential_to_response(
         location=cred.location,
         credentials_path=cred.credentials_path,
         num_ctx=cred.num_ctx,
+        resource_id=cred.resource_id,
+        enable_speaker_info=bool(cred.enable_speaker_info),
         has_api_key=cred.api_key is not None,
+        has_app_key=bool(_secret_text(cred.app_key)),
+        has_access_key=bool(_secret_text(cred.access_key)),
         created=str(cred.created) if cred.created else "",
         updated=str(cred.updated) if cred.updated else "",
         model_count=model_count,
@@ -177,6 +198,29 @@ def create_credential_from_env(provider: str) -> Credential:
             modalities=modalities,
             api_key=SecretStr(api_key) if api_key else None,
             base_url=os.environ.get(f"{env_prefix}_BASE_URL"),
+        )
+    elif provider == "volcengine":
+        api_key = os.environ.get("VOLCENGINE_API_KEY", "").strip()
+        app_key = os.environ.get("VOLCENGINE_APP_KEY", "").strip()
+        access_key = os.environ.get("VOLCENGINE_ACCESS_KEY", "").strip()
+        resource_id = os.environ.get("VOLCENGINE_RESOURCE_ID", "").strip() or None
+        base_url = os.environ.get("VOLCENGINE_BASE_URL", "").strip() or None
+        speaker_flag = (
+            os.environ.get("VOLCENGINE_ENABLE_SPEAKER_INFO", "").strip().lower()
+        )
+        enable_speaker_info = (
+            speaker_flag in {"1", "true", "yes", "on"} if speaker_flag else None
+        )
+        return Credential(
+            name=name,
+            provider=provider,
+            modalities=modalities,
+            api_key=SecretStr(api_key) if api_key else None,
+            app_key=SecretStr(app_key) if app_key else None,
+            access_key=SecretStr(access_key) if access_key else None,
+            base_url=base_url,
+            resource_id=resource_id,
+            enable_speaker_info=enable_speaker_info,
         )
     elif provider == "google":
         # Support both GOOGLE_API_KEY and GEMINI_API_KEY (fallback)
@@ -382,6 +426,30 @@ async def test_credential(credential_id: str) -> dict:
                 "message": "Connection successful (key format valid)",
             }
 
+        elif test_type == "speech_to_text":
+            from open_notebook.ai.connection_tester import _get_test_audio
+
+            stt_model = AIFactory.create_speech_to_text(
+                model_name=test_model, provider=provider, config=config
+            )
+            transcription = await stt_model.atranscribe(audio_file=_get_test_audio())
+            text = (
+                str(transcription.text).strip()
+                if hasattr(transcription, "text")
+                else str(transcription).strip()
+            )
+            if not text:
+                return {
+                    "provider": provider,
+                    "success": True,
+                    "message": "Connection successful (test clip produced no transcription)",
+                }
+            return {
+                "provider": provider,
+                "success": True,
+                "message": f"Transcription: {text[:100]}",
+            }
+
         return {
             "provider": provider,
             "success": False,
@@ -461,6 +529,20 @@ async def discover_with_config(provider: str, config: dict) -> List[dict]:
             "whisper-tiny",
         ],
     }
+
+    if provider == "volcengine":
+        access_key = str(config.get("access_key") or "").strip()
+        app_key = str(config.get("app_key") or "").strip()
+        if not api_key and not (access_key and app_key):
+            return []
+        return [
+            {
+                "name": VOLCENGINE_MODEL_NAME,
+                "provider": provider,
+                "model_type": "speech_to_text",
+                "description": VOLCENGINE_MODEL_NAME,
+            }
+        ]
 
     if provider in STATIC_MODELS:
         if not api_key and provider != "ollama":

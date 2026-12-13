@@ -81,6 +81,7 @@ class TestOpenAICompatTable:
             "voyage",
             "elevenlabs",
             "deepgram",
+            "volcengine",
             "openai_compatible",
             "anthropic_compatible",
             "dashscope",

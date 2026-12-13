@@ -101,4 +101,29 @@ describe('buildCredentialUpdatePayload', () => {
     const payload = buildCredentialUpdatePayload(azureCredential, azureValues({}))
     expect(payload).not.toHaveProperty('api_version')
   })
+
+  it('sends null when a Volcengine resource id is cleared and omits blank legacy keys', () => {
+    const volcengine = {
+      ...credential,
+      provider: 'volcengine',
+      resource_id: 'custom.resource',
+      enable_speaker_info: false,
+    }
+    const payload = buildCredentialUpdatePayload(
+      volcengine,
+      values({
+        isOllama: false,
+        isVolcengine: true,
+        resourceId: '',
+        enableSpeakerInfo: true,
+        appKey: '',
+        accessKey: 'kept-secret',
+      }),
+    )
+    expect(payload.resource_id).toBeNull()
+    expect(payload.enable_speaker_info).toBe(true)
+    expect(payload.access_key).toBe('kept-secret')
+    expect(payload).not.toHaveProperty('app_key')
+    expect(JSON.parse(JSON.stringify(payload))).toHaveProperty('resource_id')
+  })
 })

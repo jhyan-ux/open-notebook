@@ -280,6 +280,11 @@ If you have them set, **Manage → Models** shows **Environment Variables Detect
 | `VOYAGE_API_KEY` | Voyage AI | yes |
 | `ELEVENLABS_API_KEY` | ElevenLabs | yes |
 | `DEEPGRAM_API_KEY` | Deepgram | yes |
+| `VOLCENGINE_API_KEY` | 火山引擎 豆包录音文件识别 2.0 | one of API key or Access Key |
+| `VOLCENGINE_ACCESS_KEY`, `VOLCENGINE_APP_KEY` | 火山引擎 豆包录音文件识别 2.0 | legacy console; both required when no API key |
+| `VOLCENGINE_BASE_URL` | 火山引擎 豆包录音文件识别 2.0 | no (default `https://openspeech.bytedance.com`) |
+| `VOLCENGINE_RESOURCE_ID` | 火山引擎 豆包录音文件识别 2.0 | no (default `volc.seedasr.auc`) |
+| `VOLCENGINE_ENABLE_SPEAKER_INFO` | 火山引擎 豆包录音文件识别 2.0 | no (default off) |
 | `OLLAMA_API_BASE` | Ollama | yes |
 | `OMLX_API_BASE`, `OMLX_API_KEY` | oMLX | yes |
 | `VERTEX_PROJECT`, `VERTEX_LOCATION`, `GOOGLE_APPLICATION_CREDENTIALS` | Google Vertex AI | yes |

@@ -205,6 +205,10 @@ async def create_credential(request: CreateCredentialRequest):
             location=request.location,
             credentials_path=request.credentials_path,
             num_ctx=request.num_ctx,
+            app_key=SecretStr(request.app_key) if request.app_key else None,
+            access_key=SecretStr(request.access_key) if request.access_key else None,
+            resource_id=request.resource_id or None,
+            enable_speaker_info=request.enable_speaker_info,
         )
         await cred.save()
         return credential_to_response(cred, 0)
@@ -296,6 +300,14 @@ async def update_credential(credential_id: str, request: UpdateCredentialRequest
         if "num_ctx" in sent:
             # 0/null/falsy clears the override and falls back to esperanto's default
             cred.num_ctx = request.num_ctx or None
+        if request.app_key:
+            cred.app_key = SecretStr(request.app_key)
+        if request.access_key:
+            cred.access_key = SecretStr(request.access_key)
+        if "resource_id" in sent:
+            cred.resource_id = request.resource_id or None
+        if "enable_speaker_info" in sent:
+            cred.enable_speaker_info = bool(request.enable_speaker_info)
 
         try:
             ensure_provider_required_fields(cred)

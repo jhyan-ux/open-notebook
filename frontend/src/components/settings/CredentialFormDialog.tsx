@@ -49,8 +49,10 @@ export function CredentialFormDialog({
   const isOmlx = provider === 'omlx'
   const isOpenAICompatible = provider === 'openai_compatible'
   const isAzure = provider === 'azure'
+  const isVolcengine = provider === 'volcengine'
   // oMLX is a local no-auth endpoint by default (optional --api-key).
-  const requiresApiKey = !isVertex && !isOllama && !isOmlx && !isOpenAICompatible
+  // Volcengine accepts an API key or the legacy App Key + Access Key pair.
+  const requiresApiKey = !isVertex && !isOllama && !isOmlx && !isOpenAICompatible && !isVolcengine
 
   const [name, setName] = useState('')
   const [apiKey, setApiKey] = useState('')
@@ -61,6 +63,10 @@ export function CredentialFormDialog({
   const [credentialsPath, setCredentialsPath] = useState('')
   const [numCtx, setNumCtx] = useState('')
   const [apiVersion, setApiVersion] = useState('')
+  const [appKey, setAppKey] = useState('')
+  const [accessKey, setAccessKey] = useState('')
+  const [resourceId, setResourceId] = useState('')
+  const [enableSpeakerInfo, setEnableSpeakerInfo] = useState(false)
   // Modalities
   const [modalities, setModalities] = useState<string[]>([])
 
@@ -74,6 +80,10 @@ export function CredentialFormDialog({
       setCredentialsPath(credential.credentials_path || '')
       setNumCtx(credential.num_ctx ? String(credential.num_ctx) : '')
       setApiVersion(credential.api_version || '')
+      setAppKey('')
+      setAccessKey('')
+      setResourceId(credential.resource_id || '')
+      setEnableSpeakerInfo(Boolean(credential.enable_speaker_info))
       setModalities(credential.modalities || [])
     } else {
       setName('')
@@ -87,6 +97,10 @@ export function CredentialFormDialog({
       // Left empty so the backend default (env var or registry) applies; the
       // registry default shows as the placeholder.
       setApiVersion('')
+      setAppKey('')
+      setAccessKey('')
+      setResourceId('')
+      setEnableSpeakerInfo(false)
       setModalities(providerInfo?.modalities ?? ['language'])
     }
     // providerInfo keeps a stable reference for a given provider (react-query
@@ -105,6 +119,7 @@ export function CredentialFormDialog({
       const data = buildCredentialUpdatePayload(credential, {
         name, apiKey, baseUrl, modalities, project, location,
         credentialsPath, numCtx, apiVersion, isVertex, isOllama, isAzure,
+        isVolcengine, appKey, accessKey, resourceId, enableSpeakerInfo,
       })
       updateCredential.mutate({ credentialId: credential.id, data }, { onSuccess })
     } else {
@@ -126,15 +141,29 @@ export function CredentialFormDialog({
       if (isAzure) {
         data.api_version = apiVersion.trim() || undefined
       }
+      if (isVolcengine) {
+        if (appKey.trim()) data.app_key = appKey.trim()
+        if (accessKey.trim()) data.access_key = accessKey.trim()
+        if (resourceId.trim()) data.resource_id = resourceId.trim()
+        data.enable_speaker_info = enableSpeakerInfo
+      }
       createCredential.mutate(data, { onSuccess })
     }
   }
 
-  const isValid = isEditing
-    ? true
-    : isVertex
-      ? name.trim() !== '' && project.trim() !== '' && location.trim() !== ''
-      : name.trim() !== '' && (!requiresApiKey || apiKey.trim() !== '')
+  const volcengineAuthOk = Boolean(
+    credential?.has_api_key
+    || (credential?.has_app_key && credential?.has_access_key)
+    || apiKey.trim()
+    || (appKey.trim() && accessKey.trim())
+  )
+  const isValid = isVolcengine
+    ? name.trim() !== '' && volcengineAuthOk
+    : isEditing
+      ? true
+      : isVertex
+        ? name.trim() !== '' && project.trim() !== '' && location.trim() !== ''
+        : name.trim() !== '' && (!requiresApiKey || apiKey.trim() !== '')
 
   const docsUrl = providerInfo?.docs_url ?? undefined
 
@@ -207,7 +236,7 @@ export function CredentialFormDialog({
             /* API Key */
             <div className="space-y-2">
               <Label htmlFor="api-key">
-                {t('models.apiKey')}
+                {isVolcengine ? t('apiKeys.volcengineApiKey') : t('models.apiKey')}
                 {!requiresApiKey && <span className="text-muted-foreground font-normal ml-1">({t('common.optional')})</span>}
               </Label>
               <div className="relative">
@@ -217,7 +246,7 @@ export function CredentialFormDialog({
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm pr-10"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={isEditing ? '••••••••••••' : 'sk-...'}
+                  placeholder={isEditing ? '••••••••••••' : isVolcengine ? '' : 'sk-...'}
                   disabled={isSubmitting}
                   autoComplete="off"
                 />
@@ -230,12 +259,47 @@ export function CredentialFormDialog({
                   {showApiKey ? 'Hide' : 'Show'}
                 </button>
               </div>
+              {isVolcengine && (
+                <p className="text-xs text-muted-foreground">{t('apiKeys.volcengineApiKeyHint')}</p>
+              )}
               {isEditing && <p className="text-xs text-muted-foreground">{t('apiKeys.apiKeyEditHint')}</p>}
               {docsUrl && (
                 <a href={docsUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline">
                   {t('apiKeys.getApiKey')} &rarr;
                 </a>
               )}
+            </div>
+          )}
+
+          {isVolcengine && (
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <Label htmlFor="volcengine-app-key">{t('apiKeys.volcengineAppKey')}</Label>
+                <input
+                  id="volcengine-app-key"
+                  type="password"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={appKey}
+                  onChange={(e) => setAppKey(e.target.value)}
+                  placeholder={isEditing ? '••••••••••••' : ''}
+                  disabled={isSubmitting}
+                  autoComplete="off"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="volcengine-access-key">{t('apiKeys.volcengineAccessKey')}</Label>
+                <input
+                  id="volcengine-access-key"
+                  type="password"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={accessKey}
+                  onChange={(e) => setAccessKey(e.target.value)}
+                  placeholder={isEditing ? '••••••••••••' : ''}
+                  disabled={isSubmitting}
+                  autoComplete="off"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">{t('apiKeys.volcengineLegacyHint')}</p>
             </div>
           )}
 
@@ -254,7 +318,9 @@ export function CredentialFormDialog({
                     ? 'http://localhost:11434'
                     : isOmlx
                       ? OMLX_DEFAULT_BASE_URL
-                      : 'https://api.example.com/v1'
+                      : isVolcengine
+                        ? 'https://openspeech.bytedance.com'
+                        : 'https://api.example.com/v1'
                 }
                 disabled={isSubmitting}
               />
@@ -262,10 +328,44 @@ export function CredentialFormDialog({
                 {t(
                   isOpenAICompatible
                     ? 'apiKeys.openAICompatibleBaseUrlHint'
-                    : 'apiKeys.baseUrlOverrideHint',
+                    : isVolcengine
+                      ? 'apiKeys.volcengineBaseUrlHint'
+                      : 'apiKeys.baseUrlOverrideHint',
                 )}
               </p>
             </div>
+          )}
+
+          {isVolcengine && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor="volcengine-resource-id" className="text-muted-foreground">
+                  {t('apiKeys.volcengineResourceId')}
+                </Label>
+                <input
+                  id="volcengine-resource-id"
+                  className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  value={resourceId}
+                  onChange={(e) => setResourceId(e.target.value)}
+                  placeholder="volc.seedasr.auc"
+                  disabled={isSubmitting}
+                />
+                <p className="text-xs text-muted-foreground">{t('apiKeys.volcengineResourceIdHint')}</p>
+              </div>
+              <div className="space-y-2">
+                <label htmlFor="volcengine-diarization" className="flex items-center gap-2 text-sm">
+                  <input
+                    id="volcengine-diarization"
+                    type="checkbox"
+                    checked={enableSpeakerInfo}
+                    onChange={(e) => setEnableSpeakerInfo(e.target.checked)}
+                    disabled={isSubmitting}
+                  />
+                  {t('apiKeys.volcengineDiarization')}
+                </label>
+                <p className="text-xs text-muted-foreground">{t('apiKeys.volcengineDiarizationHint')}</p>
+              </div>
+            </>
           )}
 
           {/* API version (Azure only) */}

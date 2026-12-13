@@ -190,6 +190,7 @@ Thanks to the [Esperanto](https://github.com/lfnovo/esperanto) library, we suppo
 | Voyage       | ❌          | ✅               | ❌             | ❌             |
 | ElevenLabs   | ❌          | ❌               | ✅             | ✅             |
 | Deepgram     | ❌          | ❌               | ✅             | ✅             |
+| Volcengine (豆包录音文件识别 2.0)† | ❌ | ❌ | ✅ | ❌ |
 | Ollama       | ✅          | ✅               | ❌             | ❌             |
 | oMLX         | ✅          | ✅               | ❌             | ❌             |
 | Azure OpenAI | ✅          | ✅               | ✅             | ✅             |
@@ -198,6 +199,8 @@ Thanks to the [Esperanto](https://github.com/lfnovo/esperanto) library, we suppo
 | Anthropic Compatible | ✅          | ❌               | ❌             | ❌             |
 
 *Supports LM Studio and any OpenAI-compatible endpoint. Prefer the native **oMLX** provider for [oMLX](https://omlx.ai/) (Apple Silicon); see [docs/5-CONFIGURATION/omlx.md](docs/5-CONFIGURATION/omlx.md).
+
+†Built into Open Notebook. Default resource id `volc.seedasr.auc`. See [AI Providers](docs/5-CONFIGURATION/ai-providers.md#火山引擎-豆包录音文件识别-20).
 
 ## ✨ Key Features
 

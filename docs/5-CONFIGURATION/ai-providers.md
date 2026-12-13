@@ -1,6 +1,6 @@
 # AI Providers - Configuration Guide
 
-Open Notebook supports 24 AI providers. You connect them in the web UI under **Manage → Models**; their keys are stored encrypted in the database.
+Open Notebook supports 25 AI providers. You connect them in the web UI under **Manage → Models**; their keys are stored encrypted in the database.
 
 > **Prerequisite:** `OPEN_NOTEBOOK_ENCRYPTION_KEY` must be set before you can save a provider key. See [Security](security.md#api-key-encryption).
 
@@ -49,6 +49,7 @@ The modalities are what a new configuration offers by default. If your main prov
 | Voyage AI | | ✓ | | | [dash.voyageai.com](https://dash.voyageai.com/api-keys) |
 | ElevenLabs | | | ✓ | ✓ | [elevenlabs.io](https://elevenlabs.io/app/settings/api-keys) |
 | Deepgram | | | ✓ | ✓ | [console.deepgram.com](https://console.deepgram.com/) |
+| 火山引擎 豆包录音文件识别 2.0 | | | ✓ | | [Volcengine console](https://console.volcengine.com/speech/app) |
 | Ollama | ✓ | ✓ | | | local, see [Ollama](ollama.md) |
 | oMLX | ✓ | ✓ | | | local, see [oMLX](omlx.md) |
 | OpenAI Compatible | ✓ | ✓ | ✓ | ✓ | your server, see [OpenAI-Compatible](openai-compatible.md) |
@@ -142,6 +143,14 @@ Text-to-speech and speech-to-text. In speaker profiles, use ElevenLabs voice ids
 ### Deepgram
 
 Text-to-speech and speech-to-text.
+
+### 火山引擎 豆包录音文件识别 2.0
+
+Speech-to-text for uploaded audio (m4a, mp3, and wav). In **Manage → Models**, add **火山引擎 豆包录音文件识别 2.0**.
+
+Use the new-console API Key, or the legacy App Key and Access Key with the API Key left empty. The base URL defaults to `https://openspeech.bytedance.com`. The resource id defaults to `volc.seedasr.auc` (豆包录音文件识别 2.0); change it only if you were given a different id. **说话人分离** is off unless you want the transcript split by speaker.
+
+Discover or sync models, register **豆包录音文件识别 2.0** as speech-to-text, and set it as the default Speech-to-Text model. The background worker has to be running. Keys are stored encrypted and are not written to logs.
 
 ---
 

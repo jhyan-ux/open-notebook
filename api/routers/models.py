@@ -414,6 +414,7 @@ async def get_provider_availability():
             "voyage": "VOYAGE_API_KEY",
             "elevenlabs": "ELEVENLABS_API_KEY",
             "deepgram": "DEEPGRAM_API_KEY",
+            "volcengine": "VOLCENGINE_API_KEY",
             "ollama": "OLLAMA_API_BASE",
             "omlx": "OMLX_API_BASE",
             "dashscope": "DASHSCOPE_API_KEY",
@@ -436,6 +437,12 @@ async def get_provider_availability():
         # Google also supports GEMINI_API_KEY
         if not provider_status.get("google"):
             provider_status["google"] = os.environ.get("GEMINI_API_KEY") is not None
+
+        # Volcengine also accepts the legacy App Key + Access Key pair.
+        if not provider_status.get("volcengine"):
+            app_key = (os.environ.get("VOLCENGINE_APP_KEY") or "").strip()
+            access_key = (os.environ.get("VOLCENGINE_ACCESS_KEY") or "").strip()
+            provider_status["volcengine"] = bool(app_key and access_key)
 
         # Vertex: DB credential or env vars
         provider_status["vertex"] = (
