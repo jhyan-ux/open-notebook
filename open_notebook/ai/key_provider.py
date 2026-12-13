@@ -13,7 +13,7 @@ Usage:
 """
 
 import os
-from typing import Optional
+from typing import Any, Optional
 
 from loguru import logger
 
@@ -60,6 +60,11 @@ PROVIDER_CONFIG = {
     },
     "deepgram": {
         "env_var": "DEEPGRAM_API_KEY",
+    },
+    # New-console API key. Legacy App Key + Access Key are provisioned
+    # separately in _provision_volcengine.
+    "volcengine": {
+        "env_var": "VOLCENGINE_API_KEY",
     },
     # URL-based providers
     "ollama": {
@@ -293,6 +298,52 @@ async def _provision_anthropic_compatible(
     )
 
 
+def _plain_secret(value: Any) -> str:
+    """Return a SecretStr or plain string with surrounding space removed."""
+    if value is None:
+        return ""
+    if hasattr(value, "get_secret_value"):
+        raw = value.get_secret_value()
+    else:
+        raw = value
+    return str(raw or "").strip()
+
+
+def _set_or_clear_env(name: str, value: str) -> None:
+    """Write a provisioned value, or remove a stale one from this process."""
+    if value:
+        os.environ[name] = value
+    else:
+        os.environ.pop(name, None)
+
+
+async def _provision_volcengine(credential: Optional[Credential] = None) -> bool:
+    """Set Volcengine env vars from a credential.
+
+    content-core builds the speech client from the environment and only
+    passes a timeout. An API key left over from another credential would
+    hide legacy App Key + Access Key, because the adapter prefers the API
+    key, so missing secrets are removed rather than left in place.
+    """
+    cred = credential or await _get_default_credential("volcengine")
+    if not cred:
+        return False
+
+    _set_or_clear_env("VOLCENGINE_API_KEY", _plain_secret(cred.api_key))
+    _set_or_clear_env("VOLCENGINE_APP_KEY", _plain_secret(cred.app_key))
+    _set_or_clear_env("VOLCENGINE_ACCESS_KEY", _plain_secret(cred.access_key))
+    _set_or_clear_env("VOLCENGINE_BASE_URL", (cred.base_url or "").strip())
+    _set_or_clear_env("VOLCENGINE_RESOURCE_ID", (cred.resource_id or "").strip())
+    if cred.enable_speaker_info is None:
+        os.environ.pop("VOLCENGINE_ENABLE_SPEAKER_INFO", None)
+    else:
+        os.environ["VOLCENGINE_ENABLE_SPEAKER_INFO"] = (
+            "true" if cred.enable_speaker_info else "false"
+        )
+    logger.debug("Provisioned Volcengine speech settings from Credential")
+    return True
+
+
 async def provision_provider_keys(
     provider: str, credential: Optional[Credential] = None
 ) -> bool:
@@ -331,6 +382,8 @@ async def provision_provider_keys(
         return await _provision_openai_compatible(credential)
     elif provider_lower in ("anthropic-compatible", "anthropic_compatible"):
         return await _provision_anthropic_compatible(credential)
+    elif provider_lower == "volcengine":
+        return await _provision_volcengine(credential)
 
     # Handle simple providers
     return await _provision_simple_provider(provider_lower, credential)

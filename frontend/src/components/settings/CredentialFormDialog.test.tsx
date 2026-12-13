@@ -22,6 +22,13 @@ const providers = vi.hoisted(() => [
     env_configured: false,
     default_api_version: '2024-10-21',
   },
+  {
+    name: 'volcengine',
+    display_name: '火山引擎 豆包录音文件识别 2.0',
+    modalities: ['speech_to_text'],
+    env_configured: false,
+    docs_url: 'https://console.volcengine.com/speech/app',
+  },
 ])
 
 vi.mock('@/lib/hooks/use-providers', () => ({
@@ -139,5 +146,67 @@ describe('CredentialFormDialog', () => {
     renderDialog('openai')
 
     expect(screen.queryByLabelText('apiKeys.apiVersion')).not.toBeInTheDocument()
+  })
+
+  it('requires a name and either an API key or both legacy keys for Volcengine', () => {
+    renderDialog('volcengine')
+
+    expect(screen.getByLabelText('apiKeys.volcengineResourceId')).toHaveAttribute(
+      'placeholder',
+      'volc.seedasr.auc',
+    )
+    expect(screen.getByLabelText('apiKeys.volcengineDiarization')).not.toBeChecked()
+    expect(screen.queryByText(/极速/)).not.toBeInTheDocument()
+    const submit = screen.getByRole('button', { name: 'apiKeys.addConfig' })
+    expect(submit).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('apiKeys.configName'), {
+      target: { value: '豆包' },
+    })
+    fireEvent.change(screen.getByLabelText(/volcengineApiKey/), {
+      target: { value: 'new-console-key' },
+    })
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+
+    expect(createMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'volcengine',
+        name: '豆包',
+        api_key: 'new-console-key',
+        modalities: ['speech_to_text'],
+        enable_speaker_info: false,
+      }),
+      expect.anything(),
+    )
+    const payload = createMutate.mock.lastCall?.[0]
+    expect(payload.resource_id).toBeUndefined()
+    expect(payload.app_key).toBeUndefined()
+    expect(payload.access_key).toBeUndefined()
+  })
+
+  it('accepts the legacy Volcengine key pair when the API key is empty', () => {
+    renderDialog('volcengine')
+
+    fireEvent.change(screen.getByLabelText('apiKeys.configName'), {
+      target: { value: '旧版' },
+    })
+    fireEvent.change(screen.getByLabelText('apiKeys.volcengineAppKey'), {
+      target: { value: 'app-id' },
+    })
+    expect(screen.getByRole('button', { name: 'apiKeys.addConfig' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('apiKeys.volcengineAccessKey'), {
+      target: { value: 'access-secret' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'apiKeys.addConfig' }))
+
+    expect(createMutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        app_key: 'app-id',
+        access_key: 'access-secret',
+      }),
+      expect.anything(),
+    )
+    expect(createMutate.mock.lastCall?.[0].api_key).toBeUndefined()
   })
 })

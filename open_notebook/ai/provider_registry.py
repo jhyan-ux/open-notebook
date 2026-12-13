@@ -259,6 +259,24 @@ _PROVIDER_SPECS: Tuple[ProviderSpec, ...] = (
         test_model_type="text_to_speech",
         docs_url="https://console.deepgram.com/",
     ),
+    # Local adapter (open_notebook.ai.providers.volcengine_stt), not an
+    # Esperanto built-in. The model name is duplicated here because this
+    # module cannot import the rest of the project; a test keeps them equal.
+    ProviderSpec(
+        name="volcengine",
+        display_name="火山引擎 豆包录音文件识别 2.0",
+        modalities=("speech_to_text",),
+        required_any_env=("VOLCENGINE_API_KEY", "VOLCENGINE_ACCESS_KEY"),
+        optional_env=(
+            "VOLCENGINE_APP_KEY",
+            "VOLCENGINE_BASE_URL",
+            "VOLCENGINE_RESOURCE_ID",
+            "VOLCENGINE_ENABLE_SPEAKER_INFO",
+        ),
+        test_model="豆包录音文件识别 2.0",
+        test_model_type="speech_to_text",
+        docs_url="https://console.volcengine.com/speech/app",
+    ),
     ProviderSpec(
         name="ollama",
         display_name="Ollama",

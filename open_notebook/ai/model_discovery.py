@@ -634,6 +634,30 @@ async def discover_elevenlabs_models() -> List[DiscoveredModel]:
     return discovered
 
 
+async def discover_volcengine_models() -> List[DiscoveredModel]:
+    """Return the single Doubao recording-file recognition 2.0 model.
+
+    There is no listing API. Either the new-console API key or the legacy
+    App Key plus Access Key is enough to show the model.
+    """
+    api_key = os.environ.get("VOLCENGINE_API_KEY", "").strip()
+    app_key = os.environ.get("VOLCENGINE_APP_KEY", "").strip()
+    access_key = os.environ.get("VOLCENGINE_ACCESS_KEY", "").strip()
+    if not api_key and not (app_key and access_key):
+        return []
+
+    from open_notebook.ai.providers.volcengine_stt import MODEL_NAME
+
+    return [
+        DiscoveredModel(
+            name=MODEL_NAME,
+            provider="volcengine",
+            model_type="speech_to_text",
+            description=MODEL_NAME,
+        )
+    ]
+
+
 async def discover_deepgram_models() -> List[DiscoveredModel]:
     """Return a curated static list of Deepgram Aura TTS voices and Nova STT models.
 
@@ -937,6 +961,7 @@ PROVIDER_DISCOVERY_FUNCTIONS = {
     "voyage": discover_voyage_models,
     "elevenlabs": discover_elevenlabs_models,
     "deepgram": discover_deepgram_models,
+    "volcengine": discover_volcengine_models,
     "openai_compatible": discover_openai_compatible_models,
     "anthropic_compatible": discover_anthropic_compatible_models,
     "dashscope": discover_dashscope_models,

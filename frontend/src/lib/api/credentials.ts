@@ -17,7 +17,11 @@ export interface Credential {
   location?: string | null
   credentials_path?: string | null
   num_ctx?: number | null
+  resource_id?: string | null
+  enable_speaker_info?: boolean
   has_api_key: boolean
+  has_app_key?: boolean
+  has_access_key?: boolean
   created: string
   updated: string
   model_count: number
@@ -40,6 +44,10 @@ export interface CreateCredentialRequest {
   location?: string
   credentials_path?: string
   num_ctx?: number | null
+  app_key?: string
+  access_key?: string
+  resource_id?: string
+  enable_speaker_info?: boolean
 }
 
 export interface UpdateCredentialRequest {
@@ -59,6 +67,10 @@ export interface UpdateCredentialRequest {
   location?: string | null
   credentials_path?: string | null
   num_ctx?: number | null
+  app_key?: string
+  access_key?: string
+  resource_id?: string | null
+  enable_speaker_info?: boolean
 }
 
 export interface DiscoveredModel {

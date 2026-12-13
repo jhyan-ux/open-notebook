@@ -39,6 +39,7 @@ KNOWN_GOOD_PROVIDERS = [
     "voyage",
     "elevenlabs",
     "deepgram",
+    "volcengine",
     "ollama",
     "omlx",
     "azure",

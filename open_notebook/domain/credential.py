@@ -24,7 +24,7 @@ from pydantic import SecretStr, model_validator
 from open_notebook.ai.provider_registry import PROVIDERS
 from open_notebook.database.repository import ensure_record_id, repo_query
 from open_notebook.domain.base import ObjectModel
-from open_notebook.utils.encryption import decrypt_value, encrypt_value
+from open_notebook.utils.encryption import PBKDF2_MARKER, decrypt_value, encrypt_value
 
 _AZURE_API_VERSION_VAR = "AZURE_OPENAI_API_VERSION"
 _NOT_CAPTURED: Any = object()
@@ -62,6 +62,15 @@ def _restore_azure_api_version_env() -> None:
         os.environ[_AZURE_API_VERSION_VAR] = _azure_api_version_from_env
     else:
         os.environ.pop(_AZURE_API_VERSION_VAR, None)
+
+
+def _secret_text(value: Optional[SecretStr]) -> str:
+    """Plain text of a secret, or an empty string when it is unset."""
+    if value is None:
+        return ""
+    if isinstance(value, SecretStr):
+        return value.get_secret_value().strip()
+    return str(value).strip()
 
 
 def default_azure_api_version() -> Optional[str]:
@@ -129,7 +138,13 @@ class Credential(ObjectModel):
     # this model but persisted inside the flexible `config` object on the
     # `credential` table (migration 15). Adding a new such option only requires
     # declaring the Pydantic field below and listing it here — no DB migration.
-    CONFIG_EXTRAS: ClassVar[set[str]] = {"num_ctx"}
+    CONFIG_EXTRAS: ClassVar[set[str]] = {
+        "num_ctx",
+        "resource_id",
+        "enable_speaker_info",
+    }
+    # Encrypted inside `config`. Never returned by the API.
+    SECRET_CONFIG_EXTRAS: ClassVar[set[str]] = {"app_key", "access_key"}
 
     name: str
     provider: str
@@ -159,6 +174,14 @@ class Credential(ObjectModel):
     # config["num_ctx"].
     num_ctx: Optional[int] = None
 
+    # Volcengine legacy console keys. Persisted encrypted inside `config`.
+    app_key: Optional[SecretStr] = None
+    access_key: Optional[SecretStr] = None
+    # X-Api-Resource-Id. Empty means the adapter default (volc.seedasr.auc).
+    resource_id: Optional[str] = None
+    # None leaves the env flag in charge; False is an explicit off.
+    enable_speaker_info: Optional[bool] = None
+
     @model_validator(mode="before")
     @classmethod
     def _mirror_config_to_fields(cls, data: Any) -> Any:
@@ -170,10 +193,34 @@ class Credential(ObjectModel):
         if isinstance(data, dict) and isinstance(data.get("config"), dict):
             config = data["config"]
             data = dict(data)
-            for key in cls.CONFIG_EXTRAS:
+            mirrored = cls.CONFIG_EXTRAS | cls.SECRET_CONFIG_EXTRAS
+            for key in mirrored:
                 if data.get(key) is None and config.get(key) is not None:
                     data[key] = config[key]
         return data
+
+    @model_validator(mode="after")
+    def _decrypt_config_secrets(self) -> "Credential":
+        """Decrypt legacy keys stored in `config`. Plaintext is left as-is."""
+        for key in self.SECRET_CONFIG_EXTRAS:
+            value = getattr(self, key, None)
+            if value is None:
+                continue
+            raw = (
+                value.get_secret_value() if isinstance(value, SecretStr) else str(value)
+            )
+            if not raw.startswith(PBKDF2_MARKER):
+                if raw and not isinstance(value, SecretStr):
+                    object.__setattr__(self, key, SecretStr(raw))
+                continue
+            try:
+                decrypted = decrypt_value(raw)
+            except ValueError:
+                logger.warning("Could not decrypt stored credential field {}", key)
+                object.__setattr__(self, key, None)
+                continue
+            object.__setattr__(self, key, SecretStr(decrypted))
+        return self
 
     def to_esperanto_config(self) -> Dict[str, Any]:
         """
@@ -219,6 +266,18 @@ class Credential(ObjectModel):
             config["credentials_path"] = self.credentials_path
         if self.num_ctx is not None:
             config["num_ctx"] = self.num_ctx
+        if self.provider and self.provider.lower() == "volcengine":
+            if self.resource_id:
+                config["resource_id"] = self.resource_id
+            app_key = _secret_text(self.app_key)
+            access_key = _secret_text(self.access_key)
+            if app_key:
+                config["app_key"] = app_key
+            if access_key:
+                config["access_key"] = access_key
+            # Always pass an explicit bool so False is not replaced by env.
+            if self.enable_speaker_info is not None:
+                config["enable_speaker_info"] = bool(self.enable_speaker_info)
         return config
 
     @classmethod
@@ -313,8 +372,9 @@ class Credential(ObjectModel):
     def _prepare_save_data(self) -> Dict[str, Any]:
         """Override to encrypt api_key and sync provider extras into `config`."""
         data: Dict[str, Any] = {}
+        skipped = self.__class__.CONFIG_EXTRAS | self.__class__.SECRET_CONFIG_EXTRAS
         for key, value in self.model_dump().items():
-            if key in ("decryption_error", "config"):
+            if key in ("decryption_error", "config") or key in skipped:
                 # `config` is rebuilt below from the existing bag + convenience fields.
                 continue
             if key == "api_key":
@@ -340,6 +400,19 @@ class Credential(ObjectModel):
                 config[key] = value
             else:
                 config.pop(key, None)
+        for key in self.__class__.SECRET_CONFIG_EXTRAS:
+            data.pop(key, None)
+            plain = _secret_text(getattr(self, key, None))
+            if plain:
+                config[key] = encrypt_value(plain)
+            else:
+                existing = config.get(key)
+                # Keep ciphertext we could not decrypt so a later save does
+                # not wipe a key that is only unreadable in this process.
+                if not (
+                    isinstance(existing, str) and existing.startswith(PBKDF2_MARKER)
+                ):
+                    config.pop(key, None)
         data["config"] = config or None
 
         return data
