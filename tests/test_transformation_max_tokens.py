@@ -131,10 +131,11 @@ async def test_openai_compatible_request_carries_the_limit():
     assert "max_tokens" not in payload
 
 
-def test_chat_uses_the_shared_output_cap(monkeypatch):
+@pytest.mark.asyncio
+async def test_chat_uses_the_shared_output_cap(monkeypatch):
     monkeypatch.setenv(_ENV, "16384")
     model = MagicMock()
-    model.invoke.return_value = MagicMock(content="hello")
+    model.ainvoke = AsyncMock(return_value=MagicMock(content="hello"))
     from open_notebook.graphs.chat import ThreadState, call_model_with_messages
 
     state = cast(ThreadState, {"messages": []})
@@ -142,9 +143,10 @@ def test_chat_uses_the_shared_output_cap(monkeypatch):
         "open_notebook.graphs.chat.provision_langchain_model",
         new=AsyncMock(return_value=model),
     ) as provision:
-        call_model_with_messages(state, {"configurable": {}})
+        await call_model_with_messages(state, {"configurable": {}})
     assert provision.await_args is not None
     assert provision.await_args.kwargs["max_tokens"] == 16384
+    assert provision.await_args.kwargs["streaming"] is True
 
 
 def test_source_chat_uses_the_shared_output_cap(monkeypatch):
