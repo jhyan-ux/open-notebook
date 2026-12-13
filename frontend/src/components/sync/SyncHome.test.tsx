@@ -22,6 +22,7 @@ const harness = vi.hoisted(() => ({
   },
   publishPending: false,
   publishNoteId: undefined as string | undefined,
+  notebooksOk: true,
   notebooks: {
     article: '网站文章',
     viewpoint: 'cf-export-viewpoints',
@@ -40,7 +41,10 @@ vi.mock('@/lib/hooks/use-modal-manager', () => ({
 
 vi.mock('@/lib/hooks/use-brain-sync', () => ({
   useSyncState: () => harness.state,
-  useSyncNotebooks: () => ({ data: harness.notebooks }),
+  useSyncNotebooks: () => ({
+    data: harness.notebooksOk ? harness.notebooks : undefined,
+    isSuccess: harness.notebooksOk,
+  }),
   useRunSync: () => ({
     mutate: harness.run,
     isPending: harness.mutation.isPending,
@@ -169,6 +173,7 @@ describe('SyncHome', () => {
     harness.publish.mockReset()
     harness.publishPending = false
     harness.publishNoteId = undefined
+    harness.notebooksOk = true
     harness.notebooks = { article: '网站文章', viewpoint: 'cf-export-viewpoints' }
     harness.state.data = stateData
     harness.state.isLoading = false
@@ -215,14 +220,146 @@ describe('SyncHome', () => {
 
     const legacy = rows.find((row) => within(row).queryByText('把笔记写到网站上'))
     expect(legacy).toHaveAttribute('data-kind', 'article')
-    expect(within(legacy as HTMLElement).getByText('Article')).toBeInTheDocument()
+    expect(within(legacy as HTMLElement).queryByText('Article')).toBeNull()
 
     const viewpoint = rows.find((row) => row.getAttribute('data-kind') === 'viewpoint' && row.getAttribute('data-status') === 'pending')
     expect(viewpoint).toBeTruthy()
-    expect(within(viewpoint as HTMLElement).getByText('Viewpoint')).toBeInTheDocument()
+    expect(within(viewpoint as HTMLElement).queryByText('Viewpoint')).toBeNull()
     expect(within(viewpoint as HTMLElement).getByText('Pending')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Article · 5' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Viewpoint · 2' })).toBeInTheDocument()
     expect(screen.getAllByText(/cf-export-viewpoints/).length).toBeGreaterThan(0)
     expect(screen.getAllByText(/网站文章/).length).toBeGreaterThan(0)
+  })
+
+  it('lists articles above viewpoints and keeps a missing kind with the articles', () => {
+    harness.state.data = {
+      ...stateData,
+      notes: [
+        {
+          note_id: 'note:legacy',
+          title: '旧文章',
+          status: 'pending',
+          reason: '等待下一轮同步',
+          site_post_id: null,
+          last_synced_at: null,
+        },
+        {
+          note_id: 'note:view',
+          title: '一个观点',
+          status: 'ok',
+          reason: '',
+          site_post_id: null,
+          slug: 'one-viewpoint',
+          last_synced_at: null,
+          kind: 'viewpoint',
+        },
+        {
+          note_id: 'note:unknown',
+          title: '未知类型',
+          status: 'hidden',
+          reason: 'publish 不是 true',
+          site_post_id: null,
+          last_synced_at: null,
+          kind: 'essay',
+        },
+        {
+          note_id: 'note:bad',
+          title: '坏文章',
+          status: 'invalid',
+          reason: 'date 必须是 YYYY-MM-DD',
+          site_post_id: null,
+          last_synced_at: null,
+          kind: 'article',
+        },
+      ],
+    }
+    render(<SyncHome />)
+
+    const groups = screen.getAllByTestId(/^sync-group-/)
+    expect(groups.map((group) => group.getAttribute('data-kind'))).toEqual(['article', 'viewpoint'])
+
+    const articles = screen.getByTestId('sync-group-article')
+    const viewpoints = screen.getByTestId('sync-group-viewpoint')
+    expect(within(articles).getByRole('heading', { name: 'Article · 3' })).toBeInTheDocument()
+    expect(within(viewpoints).getByRole('heading', { name: 'Viewpoint · 1' })).toBeInTheDocument()
+    expect(within(articles).getByText('网站文章')).toBeInTheDocument()
+    expect(within(viewpoints).getByText('cf-export-viewpoints')).toBeInTheDocument()
+
+    const articleRows = within(articles).getAllByTestId('sync-note')
+    expect(articleRows.map((row) => within(row).getAllByRole('button')[0]?.textContent)).toEqual([
+      '坏文章',
+      '旧文章',
+      '未知类型',
+    ])
+    expect(articleRows.every((row) => row.getAttribute('data-kind') === 'article')).toBe(true)
+    expect(within(articleRows[0]).getByText('Format error')).toBeInTheDocument()
+    expect(within(articleRows[1]).getByText('Pending')).toBeInTheDocument()
+    expect(within(articleRows[1]).getByRole('button', { name: 'Sync this note' })).toBeInTheDocument()
+    expect(within(articles).queryByText('Article')).toBeNull()
+    expect(within(articles).queryByText('Viewpoint')).toBeNull()
+
+    const viewpointRows = within(viewpoints).getAllByTestId('sync-note')
+    expect(viewpointRows).toHaveLength(1)
+    expect(viewpointRows[0]).toHaveAttribute('data-kind', 'viewpoint')
+    expect(within(viewpointRows[0]).getByText('Synced')).toBeInTheDocument()
+    expect(within(viewpointRows[0]).getByRole('button', { name: 'Sync this note' })).toBeInTheDocument()
+    expect(within(viewpointRows[0]).queryByText('Viewpoint')).toBeNull()
+    expect(within(viewpoints).queryByText('No viewpoint notes yet')).toBeNull()
+  })
+
+  it('keeps an empty viewpoint group on the page', () => {
+    harness.state.data = {
+      ...stateData,
+      notes: stateData.notes.filter((note) => note.kind !== 'viewpoint'),
+    }
+    render(<SyncHome />)
+
+    const articles = screen.getByTestId('sync-group-article')
+    const viewpoints = screen.getByTestId('sync-group-viewpoint')
+    expect(within(articles).getByRole('heading', { name: 'Article · 5' })).toBeInTheDocument()
+    expect(within(articles).getAllByTestId('sync-note')).toHaveLength(5)
+    expect(within(articles).queryByText('No article notes yet')).toBeNull()
+    expect(within(viewpoints).getByRole('heading', { name: 'Viewpoint · 0' })).toBeInTheDocument()
+    expect(within(viewpoints).getByText('No viewpoint notes yet')).toBeInTheDocument()
+    expect(within(viewpoints).queryByTestId('sync-note')).toBeNull()
+  })
+
+  it('keeps an empty article group on the page', () => {
+    harness.state.data = {
+      ...stateData,
+      notes: stateData.notes.filter((note) => note.kind === 'viewpoint'),
+    }
+    render(<SyncHome />)
+
+    const articles = screen.getByTestId('sync-group-article')
+    const viewpoints = screen.getByTestId('sync-group-viewpoint')
+    expect(within(articles).getByRole('heading', { name: 'Article · 0' })).toBeInTheDocument()
+    expect(within(articles).getByText('No article notes yet')).toBeInTheDocument()
+    expect(within(articles).queryByTestId('sync-note')).toBeNull()
+    expect(within(viewpoints).getByRole('heading', { name: 'Viewpoint · 2' })).toBeInTheDocument()
+    expect(within(viewpoints).queryByText('No viewpoint notes yet')).toBeNull()
+    expect(within(viewpoints).getAllByTestId('sync-note')).toHaveLength(2)
+  })
+
+  it('hides the notebook name when it was not loaded', () => {
+    harness.notebooksOk = false
+    render(<SyncHome />)
+
+    const articles = screen.getByTestId('sync-group-article')
+    const viewpoints = screen.getByTestId('sync-group-viewpoint')
+    expect(within(articles).getByRole('heading', { name: 'Article · 5' })).toBeInTheDocument()
+    expect(within(articles).queryByText('网站文章')).toBeNull()
+    expect(within(viewpoints).queryByText('cf-export-viewpoints')).toBeNull()
+    expect(screen.getAllByText(/网站文章/).length).toBeGreaterThan(0)
+  })
+
+  it('hides a blank notebook name', () => {
+    harness.notebooks = { article: '   ', viewpoint: 'cf-export-viewpoints' }
+    render(<SyncHome />)
+    const articles = screen.getByTestId('sync-group-article')
+    expect(within(articles).queryByText('网站文章')).toBeNull()
+    expect(within(screen.getByTestId('sync-group-viewpoint')).getByText('cf-export-viewpoints')).toBeInTheDocument()
   })
 
   it('publishes the note whose button was clicked', () => {

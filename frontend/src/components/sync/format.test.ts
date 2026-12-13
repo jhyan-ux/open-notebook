@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatShanghai, noteKind, notesForDisplay, siteArticleHref } from './format'
+import { formatShanghai, groupNotesForDisplay, noteKind, notesForDisplay, siteArticleHref } from './format'
 import type { SyncNote } from '@/lib/types/brain-sync'
 
 function note(partial: Partial<SyncNote> & Pick<SyncNote, 'note_id' | 'status'>): SyncNote {
@@ -47,6 +47,36 @@ describe('note kind', () => {
     expect(noteKind({ kind: 'article' })).toBe('article')
     expect(noteKind({ kind: 'ARTICLE' })).toBe('article')
     expect(noteKind({ kind: 'viewpoint' })).toBe('viewpoint')
+  })
+})
+
+describe('note groups', () => {
+  it('keeps each kind in display order and treats a missing kind as an article', () => {
+    const groups = groupNotesForDisplay([
+      note({ note_id: 'note:a1', status: 'ok' }),
+      note({ note_id: 'note:v1', status: 'pending', kind: 'viewpoint' }),
+      note({ note_id: 'note:a2', status: 'invalid', kind: null }),
+      note({ note_id: 'note:v2', status: 'invalid', kind: 'viewpoint' }),
+      note({ note_id: 'note:a3', status: 'hidden', kind: 'article' }),
+      note({ note_id: 'note:x', status: 'ok', kind: 'essay' }),
+    ])
+    expect(groups.article.map((item) => item.note_id)).toEqual([
+      'note:a2',
+      'note:a1',
+      'note:a3',
+      'note:x',
+    ])
+    expect(groups.viewpoint.map((item) => item.note_id)).toEqual(['note:v2', 'note:v1'])
+  })
+
+  it('returns an empty list for a kind that has no notes', () => {
+    const groups = groupNotesForDisplay([
+      note({ note_id: 'note:v1', status: 'pending', kind: 'viewpoint' }),
+    ])
+    expect(groups.article).toEqual([])
+    expect(groups.viewpoint.map((item) => item.note_id)).toEqual(['note:v1'])
+    expect(groupNotesForDisplay([]).article).toEqual([])
+    expect(groupNotesForDisplay([]).viewpoint).toEqual([])
   })
 })
 
