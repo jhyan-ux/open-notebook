@@ -10,6 +10,7 @@ import { NotebookDeleteDialog } from './NotebookDeleteDialog'
 import { formatDistanceToNow } from 'date-fns'
 import { getDateLocale } from '@/lib/utils/date-locale'
 import { InlineEdit } from '@/components/common/InlineEdit'
+import { NotebookSyncSummary } from '@/components/sync/NotebookSyncSummary'
 import { useTranslation } from '@/lib/hooks/use-translation'
 
 interface NotebookHeaderProps {
@@ -99,6 +100,8 @@ export function NotebookHeader({ notebook }: NotebookHeaderProps) {
 
           {/* Signature: one short flat fern underline — one hue, no show */}
           <div aria-hidden className="h-[3px] w-14 rounded-[1px] bg-fern" />
+
+          <NotebookSyncSummary notebookId={notebook.id} notebookName={notebook.name} />
 
           <InlineEdit
             id="notebook-description"

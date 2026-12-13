@@ -11,6 +11,7 @@ import { forkText, type ForkStringKey } from '@/lib/fork-strings'
 import { usePublishNote, useRunSync, useSyncNotebooks, useSyncState } from '@/lib/hooks/use-brain-sync'
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { useTranslation } from '@/lib/hooks/use-translation'
+import { syncStatusLabel } from '@/lib/notebook-sync'
 import { DEFAULT_SYNC_NOTEBOOKS } from '@/lib/sync-notebooks'
 import type { SyncLastRun, SyncLastRunCounts, SyncNotebooks } from '@/lib/types/brain-sync'
 import { cn } from '@/lib/utils'
@@ -26,14 +27,6 @@ const COUNT_FIELDS: Array<{ field: keyof SyncLastRunCounts; label: ForkStringKey
   { field: 'imported', label: 'syncCountImported' },
   { field: 'memories_written', label: 'syncCountMemories' },
 ]
-
-const STATUS_LABEL: Record<string, ForkStringKey> = {
-  ok: 'syncStatusOk',
-  invalid: 'syncStatusInvalid',
-  pending: 'syncStatusPending',
-  hidden: 'syncStatusHidden',
-  conflict: 'syncStatusConflict',
-}
 
 const GROUPS: Array<{
   kind: 'article' | 'viewpoint'
@@ -56,11 +49,6 @@ const AVAILABILITY_COPY: Record<
   sync_not_configured: { title: 'syncNotConfiguredTitle', body: 'syncNotConfiguredBody' },
   sync_offline: { title: 'syncOfflineTitle', body: 'syncOfflineBody' },
   sync_unauthorized: { title: 'syncUnauthorizedTitle', body: 'syncUnauthorizedBody' },
-}
-
-function statusLabel(status: string, text: (key: ForkStringKey) => string): string {
-  const key = STATUS_LABEL[status]
-  return key ? text(key) : status
 }
 
 function resultLabel(run: SyncLastRun, text: (key: ForkStringKey) => string): string {
@@ -234,7 +222,7 @@ export function SyncHome() {
                               </button>
                               <SyncStatusBadge
                                 status={note.status}
-                                label={statusLabel(note.status, text)}
+                                label={syncStatusLabel(note.status, language)}
                               />
                               {href ? (
                                 <a

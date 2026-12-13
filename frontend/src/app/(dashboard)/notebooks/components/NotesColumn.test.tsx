@@ -32,6 +32,14 @@ vi.mock('@/lib/hooks/use-notes', () => ({
   useDeleteNote: () => ({ isPending: false, mutateAsync: vi.fn() }),
 }))
 
+vi.mock('@/lib/hooks/use-notebook-sync', () => ({
+  useNotebookSync: () => ({
+    ready: false,
+    byId: new Map(),
+    label: (status: string) => status,
+  }),
+}))
+
 vi.mock('@/lib/stores/notebook-columns-store', () => ({
   useNotebookColumnsStore: () => ({
     notesCollapsed: false,

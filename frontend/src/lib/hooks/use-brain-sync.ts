@@ -24,13 +24,14 @@ function retryUnlessUnavailable(failureCount: number, error: unknown): boolean {
   return failureCount < 2
 }
 
-export function useSyncState() {
+export function useSyncState(enabled = true) {
   return useQuery({
     queryKey: BRAIN_SYNC_KEYS.state,
     queryFn: brainSyncApi.state,
+    enabled,
     staleTime: 0,
     retry: retryUnlessUnavailable,
-    refetchInterval: (query) => (query.state.data?.running ? 3_000 : false),
+    refetchInterval: (query) => (enabled && query.state.data?.running ? 3_000 : false),
   })
 }
 
