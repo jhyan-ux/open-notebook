@@ -56,15 +56,19 @@ export function syncNotesById(notes: readonly SyncNote[] | null | undefined): Ma
   return map
 }
 
+export interface NotebookSyncCount {
+  status: string
+  count: number
+}
+
 /**
- * One line for the notebook header, counting only notes in this notebook that
- * brain-sync listed. Notes with no sync row are not counted. Zero counts are left out.
+ * Counts for the notebook header. Notes with no sync row are not counted.
+ * A status with a zero count is left out.
  */
-export function notebookSyncSummary(
+export function notebookSyncCounts(
   noteIds: readonly string[],
   byId: ReadonlyMap<string, SyncNote>,
-  label: (status: string) => string,
-): string {
+): NotebookSyncCount[] {
   const counts = new Map<string, number>()
   for (const id of noteIds) {
     const note = byId.get(id)
@@ -82,5 +86,34 @@ export function notebookSyncSummary(
   for (const status of counts.keys()) {
     if (!seen.has(status)) ordered.push(status)
   }
-  return ordered.map((status) => `${label(status)} ${counts.get(status)}`).join(' · ')
+  return ordered.map((status) => ({ status, count: counts.get(status) ?? 0 }))
+}
+
+/** One line, for example 「已同步 6 · 待同步 1 · 未公开 10」. */
+export function notebookSyncSummary(
+  noteIds: readonly string[],
+  byId: ReadonlyMap<string, SyncNote>,
+  label: (status: string) => string,
+): string {
+  return notebookSyncCounts(noteIds, byId)
+    .map((part) => `${label(part.status)} ${part.count}`)
+    .join(' · ')
+}
+
+/** One status at a time. Choosing the active status clears the filter. */
+export function toggleSyncFilter(current: string | null, status: string): string | null {
+  return current === status ? null : status
+}
+
+/**
+ * With no filter, every note stays, including ones brain-sync does not list.
+ * With a filter, only notes in that status stay; unlisted notes are hidden.
+ */
+export function notesForSyncFilter<T extends { id: string }>(
+  notes: T[] | undefined,
+  byId: ReadonlyMap<string, SyncNote>,
+  status: string | null,
+): T[] | undefined {
+  if (!notes || !status) return notes
+  return notes.filter((note) => byId.get(note.id)?.status === status)
 }

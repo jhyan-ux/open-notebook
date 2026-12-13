@@ -21,7 +21,7 @@
 - `tests/fake_voice_receiver.py`、`tests/test_brain_voice_proxy.py`（新增）：只在测试里用的假 voice-receiver，不进运行时。
 - `api/routers/brain_sync.py`（新增）：转发 `GET /api/brain/sync/state` → `/sync/state`、`POST /api/brain/sync/run` → `/sync/run`，以及 `POST /api/brain/sync/publish` → `/sync/publish`（正文只留 `{"note_id": "..."}`）。`GET /api/brain/sync/notebooks` 只返回本页用的两个笔记本名，不请求 brain-sync。
 - `frontend/src/app/(dashboard)/sync/page.tsx`（新增）、`frontend/src/components/sync/*`（新增）：同步页。
-- `frontend/src/lib/notebook-sync.ts`、`frontend/src/lib/hooks/use-notebook-sync.ts`、`frontend/src/components/sync/NoteSyncBadge.tsx`、`frontend/src/components/sync/NotebookSyncSummary.tsx`（新增）：被跟踪的笔记本里，笔记卡片上的同步状态。`NotesColumn.tsx`、`NotebookHeader.tsx` 和 `notebooks/[id]/page.tsx` 只负责把笔记本名字传进去、把徽章和一行汇总放出来。
+- `frontend/src/lib/notebook-sync.ts`、`frontend/src/lib/hooks/use-notebook-sync.ts`、`frontend/src/components/sync/NoteSyncBadge.tsx`、`frontend/src/components/sync/NotebookSyncSummary.tsx`（新增）：被跟踪的笔记本里，笔记卡片上的同步状态。`NotesColumn.tsx`、`NotebookHeader.tsx` 和 `notebooks/[id]/page.tsx` 只负责把笔记本名字传进去、把徽章和一行可点的汇总放出来。`page.tsx` 用 `NotebookSyncFilterProvider` 记住当前选中的状态，换笔记本时清空。
 - `frontend/src/lib/api/brain-sync.ts`、`frontend/src/lib/hooks/use-brain-sync.ts`、`frontend/src/lib/types/brain-sync.ts`（新增）：请求和类型。
 - `tests/fake_brain_sync.py`、`tests/test_brain_sync_proxy.py`（新增）：只在测试里用的假 brain-sync，不进运行时。
 - `api/routers/brain_graph.py`（新增）：只转发 `GET /api/brain/graph` → `/graph`（查询参数仅 `min_score`、`kinds`、`notebook`）和 `POST /api/brain/graph/edges/{a}/{b}/status` → `/edges/{a}/{b}/status`。节点 id 只能是 `note:` 或 `source:` 加一段字母数字。`status` 只能是 `suggested`、`accepted`、`rejected`。
@@ -96,7 +96,7 @@ Next.js 现有的 `/api/:path*` rewrite 已经覆盖 `/api/brain/voice/*` 和 `/
 
 `/sync/state` 里每条笔记可以带 `kind`：`article` 或 `viewpoint`。没有 `kind`，或者值不是 `viewpoint`，页面都当成文章。brain-sync 还没加这个字段时，列表和以前一样，全部显示为文章。观点和文章用同一套状态：已同步、待同步、格式错误、未公开。未公开就是 `hidden`，表示 `publish` 不是 true。每条笔记有「同步这篇」，请求 `POST /sync/publish`，正文是 `{"note_id":"..."}`。成功会提示已同步；失败会带上 brain-sync 返回的原因（观点笔记 `publish` 不是 true 时就是这种失败）。无论成功还是失败，页面都会重新拉取状态。发布和「立即同步」一样，最多等 120 秒。`note_id` 必须是 `note:` 加一段字母数字，否则这里直接 400，不会发给 brain-sync。
 
-打开这两个笔记本时，笔记卡片在类型徽章旁边用同步页同一枚徽章显示状态：已同步、待同步、格式错误、未公开。冲突仍用同步页的颜色，写成「冲突」。格式错误若带了 `reason`，悬停徽章可以看到；没有 `reason` 时只有徽章。其它状态的原因仍只在同步页上。标题下有一行计数，只统计这个笔记本里、同步状态也列出来的笔记，次数是 0 的不写，例如「已同步 6 · 待同步 1 · 未公开 10」。同步状态里没有的笔记不显示徽章，也不计入这一行。名字去掉首尾空格后与 `/api/brain/sync/notebooks` 返回的文章名或观点名精确比较（区分大小写）。对不上的笔记本不显示徽章，也不请求 `/api/brain/sync/state`；仍会请求一次 `/notebooks`，这个接口不访问 brain-sync。默认名字在真实名字返回之前不会拿去发状态请求。brain-sync 没配置、连不上或读取失败时，笔记本页面保持原样：没有徽章，没有错误提示。状态和同步页共用同一份缓存。
+打开这两个笔记本时，笔记卡片在类型徽章旁边用同步页同一枚徽章显示状态：已同步、待同步、格式错误、未公开。冲突仍用同步页的颜色，写成「冲突」。格式错误若带了 `reason`，悬停徽章可以看到；没有 `reason` 时只有徽章。其它状态的原因仍只在同步页上。标题下有一行计数，只统计这个笔记本里、同步状态也列出来的笔记，次数是 0 的不写，例如「已同步 6 · 待同步 1 · 未公开 10」。每一项是按钮，点一次只留下该状态的笔记，该项高亮；再点一次，或点另一项，就换过去或回到全部。一次只选一个状态。没有同步状态的笔记在筛选时不显示，不筛选时照常显示。这个选择只记在当次打开的笔记本里，换一个笔记本就清掉。同步状态里没有的笔记不显示徽章，也不计入这一行。名字去掉首尾空格后与 `/api/brain/sync/notebooks` 返回的文章名或观点名精确比较（区分大小写）。对不上的笔记本不显示徽章，也不请求 `/api/brain/sync/state`；仍会请求一次 `/notebooks`，这个接口不访问 brain-sync。默认名字在真实名字返回之前不会拿去发状态请求。brain-sync 没配置、连不上或读取失败时，笔记本页面保持原样：没有徽章，没有错误提示。状态和同步页共用同一份缓存。
 
 知识图谱用同一组 `BRAIN_GRAPH_URL` 和 `BRAIN_TOKEN`，不另设地址，也不把 token 交给浏览器。`GET /api/brain/graph` 对应 brain-sync 的 `GET /graph`，`POST /api/brain/graph/edges/{a}/{b}/status` 对应 `POST /edges/{a}/{b}/status`。其它路径不会被转发。连不上、超时（5 秒）或下游重定向时返回 `502 {"detail":"brain-sync unavailable"}`，页面显示「图谱服务连不上」，不是登录失败。没配齐环境变量时返回 503，页面显示还没配置。确认和忽略只写关联状态，不改笔记。
 

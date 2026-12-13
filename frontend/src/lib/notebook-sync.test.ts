@@ -4,9 +4,11 @@ import type { SyncNote } from '@/lib/types/brain-sync'
 import {
   isTrackedNotebook,
   notebookSyncSummary,
+  notesForSyncFilter,
   syncNoteReason,
   syncNotesById,
   syncStatusLabel,
+  toggleSyncFilter,
 } from './notebook-sync'
 
 function note(partial: Pick<SyncNote, 'note_id' | 'status'> & Partial<SyncNote>): SyncNote {
@@ -94,5 +96,24 @@ describe('notebook sync summary', () => {
   it('is empty when nothing in the notebook is listed', () => {
     expect(notebookSyncSummary(['note:local'], syncNotesById([]), label)).toBe('')
     expect(notebookSyncSummary([], syncNotesById(null), label)).toBe('')
+  })
+})
+
+describe('sync status filter', () => {
+  it('keeps a single status and clears it when that status is chosen again', () => {
+    expect(toggleSyncFilter(null, 'pending')).toBe('pending')
+    expect(toggleSyncFilter('pending', 'ok')).toBe('ok')
+    expect(toggleSyncFilter('ok', 'ok')).toBeNull()
+  })
+
+  it('hides notes that have no sync status only while a filter is on', () => {
+    const byId = syncNotesById([
+      note({ note_id: 'note:ok', status: 'ok' }),
+      note({ note_id: 'note:wait', status: 'pending' }),
+    ])
+    const notes = [{ id: 'note:ok' }, { id: 'note:wait' }, { id: 'note:local' }]
+    expect(notesForSyncFilter(notes, byId, null)).toBe(notes)
+    expect(notesForSyncFilter(notes, byId, 'pending')).toEqual([{ id: 'note:wait' }])
+    expect(notesForSyncFilter(undefined, byId, 'ok')).toBeUndefined()
   })
 })

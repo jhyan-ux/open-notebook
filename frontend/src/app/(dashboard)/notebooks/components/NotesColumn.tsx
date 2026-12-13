@@ -20,9 +20,11 @@ import { cn } from '@/lib/utils'
 import { formatDistanceToNow } from 'date-fns'
 import { ContextToggle } from '@/components/common/ContextToggle'
 import { NoteSyncBadge } from '@/components/sync/NoteSyncBadge'
+import { useNotebookSyncFilter } from '@/components/sync/NotebookSyncFilter'
 import type { NoteContextMode } from '../[id]/page'
 import type { NoteContextDefault } from '@/lib/utils/source-context'
 import { useNotebookSync } from '@/lib/hooks/use-notebook-sync'
+import { notesForSyncFilter } from '@/lib/notebook-sync'
 import { useDeleteNote } from '@/lib/hooks/use-notes'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { CollapsibleColumn, createCollapseButton } from '@/components/notebooks/CollapsibleColumn'
@@ -50,6 +52,8 @@ export function NotesColumn({
 }: NotesColumnProps) {
   const { t, language } = useTranslation()
   const sync = useNotebookSync(notebookName)
+  const filter = useNotebookSyncFilter()
+  const visibleNotes = notesForSyncFilter(notes, sync.byId, sync.ready ? filter.status : null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingNote, setEditingNote] = useState<NoteResponse | undefined>()
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -143,7 +147,7 @@ export function NotesColumn({
               />
             ) : (
               <div className="space-y-2">
-                {notes.map((note) => {
+                {(visibleNotes ?? []).map((note) => {
                   const synced = sync.byId.get(note.id)
                   return (
                   <div

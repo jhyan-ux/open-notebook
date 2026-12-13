@@ -9,6 +9,7 @@ import { brainSyncApi } from '@/lib/api/brain-sync'
 import { BRAIN_SYNC_KEYS } from '@/lib/hooks/use-brain-sync'
 import type { NoteResponse } from '@/lib/types/api'
 import type { SyncNote, SyncNotebooks, SyncState } from '@/lib/types/brain-sync'
+import { NotebookSyncFilterProvider } from './NotebookSyncFilter'
 import { NotebookSyncSummary } from './NotebookSyncSummary'
 
 const notesState = vi.hoisted(() => ({
@@ -140,22 +141,28 @@ const syncNotes = [
 
 let queryClient: QueryClient
 
-function renderNotebook(name: string, list: NoteResponse[] = cards) {
+function notebookView(name: string, list: NoteResponse[], notebookId: string) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <NotebookSyncFilterProvider notebookId={notebookId}>
+        <NotebookSyncSummary notebookId={notebookId} notebookName={name} />
+        <NotesColumn
+          notes={list}
+          isLoading={false}
+          notebookId={notebookId}
+          notebookName={name}
+        />
+      </NotebookSyncFilterProvider>
+    </QueryClientProvider>
+  )
+}
+
+function renderNotebook(name: string, list: NoteResponse[] = cards, notebookId = 'notebook:articles') {
   notesState.notes = list
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <NotebookSyncSummary notebookId="notebook:articles" notebookName={name} />
-      <NotesColumn
-        notes={list}
-        isLoading={false}
-        notebookId="notebook:articles"
-        notebookName={name}
-      />
-    </QueryClientProvider>,
-  )
+  return render(notebookView(name, list, notebookId))
 }
 
 describe('notebook sync badges', () => {
@@ -192,8 +199,39 @@ describe('notebook sync badges', () => {
       'Synced 1 · Pending 1 · Format error 1 · Not published 1 · Conflict 1',
     )
     expect(brainSyncApi.state).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Pending 1' })).toHaveAttribute('type', 'button')
+    expect(screen.getByRole('button', { name: 'Pending 1' })).toHaveAttribute('aria-pressed', 'false')
     expect(toast.error).not.toHaveBeenCalled()
     expect(toast.message).not.toHaveBeenCalled()
+  })
+
+  it('filters to one status, then restores every note', async () => {
+    const view = renderNotebook('网站文章')
+    fireEvent.click(await screen.findByRole('button', { name: 'Pending 1' }))
+
+    expect(screen.getByRole('button', { name: 'Pending 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Synced 1' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('Waiting')).toBeInTheDocument()
+    expect(screen.queryByText('Published')).toBeNull()
+    expect(screen.queryByText('Not in the sync')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Synced 1' }))
+    expect(screen.getByRole('button', { name: 'Synced 1' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Published')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting')).toBeNull()
+    expect(screen.queryByText('Not in the sync')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Synced 1' }))
+    expect(screen.getByRole('button', { name: 'Synced 1' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('Waiting')).toBeInTheDocument()
+    expect(screen.getByText('Published')).toBeInTheDocument()
+    expect(screen.getByText('Not in the sync')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pending 1' }))
+    view.rerender(notebookView('网站文章', cards, 'notebook:other'))
+    expect(screen.getByRole('button', { name: 'Pending 1' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('Published')).toBeInTheDocument()
+    expect(screen.getByText('Not in the sync')).toBeInTheDocument()
   })
 
   it('shows the format-error reason on hover and not before', async () => {
