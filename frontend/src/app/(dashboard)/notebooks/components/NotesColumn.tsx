@@ -19,8 +19,12 @@ import { getDateLocale } from '@/lib/utils/date-locale'
 import { cn } from '@/lib/utils'
 import { formatDistanceToNow } from 'date-fns'
 import { ContextToggle } from '@/components/common/ContextToggle'
+import { NoteSyncBadge } from '@/components/sync/NoteSyncBadge'
+import { useNotebookSyncFilter } from '@/components/sync/NotebookSyncFilter'
 import type { NoteContextMode } from '../[id]/page'
 import type { NoteContextDefault } from '@/lib/utils/source-context'
+import { useNotebookSync } from '@/lib/hooks/use-notebook-sync'
+import { notesForSyncFilter } from '@/lib/notebook-sync'
 import { useDeleteNote } from '@/lib/hooks/use-notes'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { CollapsibleColumn, createCollapseButton } from '@/components/notebooks/CollapsibleColumn'
@@ -31,6 +35,7 @@ interface NotesColumnProps {
   notes?: NoteResponse[]
   isLoading: boolean
   notebookId: string
+  notebookName?: string
   contextSelections?: Record<string, NoteContextMode>
   onContextModeChange?: (noteId: string, mode: NoteContextMode) => void
   onBulkContextModeChange?: (action: NoteContextDefault) => void
@@ -40,11 +45,15 @@ export function NotesColumn({
   notes,
   isLoading,
   notebookId,
+  notebookName,
   contextSelections,
   onContextModeChange,
   onBulkContextModeChange
 }: NotesColumnProps) {
   const { t, language } = useTranslation()
+  const sync = useNotebookSync(notebookName)
+  const filter = useNotebookSyncFilter()
+  const visibleNotes = notesForSyncFilter(notes, sync.byId, sync.ready ? filter.status : null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingNote, setEditingNote] = useState<NoteResponse | undefined>()
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -138,7 +147,9 @@ export function NotesColumn({
               />
             ) : (
               <div className="space-y-2">
-                {notes.map((note) => (
+                {(visibleNotes ?? []).map((note) => {
+                  const synced = sync.byId.get(note.id)
+                  return (
                   <div
                     key={note.id}
                     className="p-3 border rounded-md bg-card shadow-none card-hover group relative cursor-pointer"
@@ -154,6 +165,7 @@ export function NotesColumn({
                         <Badge variant="secondary" className="text-xs">
                           {note.note_type === 'ai' ? t('common.aiGenerated') : t('common.human')}
                         </Badge>
+                        <NoteSyncBadge note={synced} label={synced ? sync.label(synced.status) : ''} />
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -214,7 +226,8 @@ export function NotesColumn({
                       </p>
                     )}
                   </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </CardContent>

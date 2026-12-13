@@ -13,6 +13,10 @@ vi.mock('./NotebookDeleteDialog', () => ({
   NotebookDeleteDialog: () => null,
 }))
 
+vi.mock('@/components/sync/NotebookSyncSummary', () => ({
+  NotebookSyncSummary: () => null,
+}))
+
 const notebook: NotebookResponse = {
   id: 'notebook:n1',
   name: 'My notebook',

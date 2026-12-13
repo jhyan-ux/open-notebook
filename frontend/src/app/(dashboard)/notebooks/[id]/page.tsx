@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
 import { AppShell } from '@/components/layout/AppShell'
+import { NotebookSyncFilterProvider } from '@/components/sync/NotebookSyncFilter'
 import { NotebookHeader } from '../components/NotebookHeader'
 import { SourcesColumn } from '../components/SourcesColumn'
 import { NotesColumn } from '../components/NotesColumn'
@@ -161,6 +162,7 @@ export default function NotebookPage() {
 
   return (
     <AppShell>
+      <NotebookSyncFilterProvider notebookId={notebook.id}>
       <div className="flex flex-col flex-1 min-h-0">
         <div className="flex-shrink-0 p-6 pb-0">
           <NotebookHeader notebook={notebook} />
@@ -211,6 +213,7 @@ export default function NotebookPage() {
                     notes={notes}
                     isLoading={notesLoading}
                     notebookId={notebookId}
+                    notebookName={notebook.name}
                     contextSelections={contextSelections.notes}
                     onContextModeChange={handleNoteContextModeChange}
                     onBulkContextModeChange={handleBulkNoteContext}
@@ -262,6 +265,7 @@ export default function NotebookPage() {
                 notes={notes}
                 isLoading={notesLoading}
                 notebookId={notebookId}
+                notebookName={notebook.name}
                 contextSelections={contextSelections.notes}
                 onContextModeChange={handleNoteContextModeChange}
                 onBulkContextModeChange={handleBulkNoteContext}
@@ -280,6 +284,7 @@ export default function NotebookPage() {
           </div>
         </div>
       </div>
+      </NotebookSyncFilterProvider>
     </AppShell>
   )
 }
