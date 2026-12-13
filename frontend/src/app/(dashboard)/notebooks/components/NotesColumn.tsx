@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useCallback } from 'react'
 import { NoteResponse } from '@/lib/types/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -30,8 +30,12 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { CollapsibleColumn, createCollapseButton } from '@/components/notebooks/CollapsibleColumn'
 import { useNotebookColumnsStore } from '@/lib/stores/notebook-columns-store'
 import { useTranslation } from '@/lib/hooks/use-translation'
+import { compactReferenceMarkers, citationTypeLabel, type ReferenceType } from '@/lib/utils/source-references'
+import { useModalManager } from '@/lib/hooks/use-modal-manager'
 
 interface NotesColumnProps {
+  /** False on the mobile tabs: the desktop collapse preference does not apply there. */
+  collapsible?: boolean
   notes?: NoteResponse[]
   isLoading: boolean
   notebookId: string
@@ -48,7 +52,8 @@ export function NotesColumn({
   notebookName,
   contextSelections,
   onContextModeChange,
-  onBulkContextModeChange
+  onBulkContextModeChange,
+  collapsible = true,
 }: NotesColumnProps) {
   const { t, language } = useTranslation()
   const sync = useNotebookSync(notebookName)
@@ -60,9 +65,26 @@ export function NotesColumn({
   const [noteToDelete, setNoteToDelete] = useState<string | null>(null)
 
   const deleteNote = useDeleteNote()
+  const { openModal } = useModalManager()
+
+  // A citation clicked in the editor's preview opens the referenced source,
+  // note or insight, with the same type mapping the chat uses. This instance
+  // of the dialog is opened from local state, so it stays open when the
+  // reference modal appears on top of it and unsaved edits survive.
+  const handleReferenceClick = useCallback((type: ReferenceType, id: string) => {
+    openModal(type === 'source_insight' ? 'insight' : type, id)
+  }, [openModal])
+
+  // Card preview is plain text: the compact label follows the UI language,
+  // like the clickable label in the editor's preview.
+  const referenceLabel = useCallback(
+    (type: ReferenceType) => citationTypeLabel(type, t),
+    [t]
+  )
 
   // Collapsible column state
-  const { notesCollapsed, toggleNotes } = useNotebookColumnsStore()
+  const { notesCollapsed: storedNotesCollapsed, toggleNotes } = useNotebookColumnsStore()
+  const notesCollapsed = collapsible && storedNotesCollapsed
   const notesLabel = t('common.notes')
   const collapseButton = useMemo(
     () => createCollapseButton(toggleNotes, notesLabel),
@@ -222,7 +244,7 @@ export function NotesColumn({
 
                     {note.content && (
                       <p className="text-sm text-muted-foreground line-clamp-3 break-all">
-                        {note.content}
+                        {compactReferenceMarkers(note.content, referenceLabel)}
                       </p>
                     )}
                   </div>
@@ -244,6 +266,7 @@ export function NotesColumn({
         }}
         notebookId={notebookId}
         note={editingNote}
+        onReferenceClick={handleReferenceClick}
       />
 
       <ConfirmDialog

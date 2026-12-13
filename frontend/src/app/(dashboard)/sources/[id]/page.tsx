@@ -9,12 +9,14 @@ import { ChatPanel } from '@/components/sources/ChatPanel'
 import { useNavigation } from '@/lib/hooks/use-navigation'
 import { SourceDetailContent } from '@/components/sources/SourceDetailContent'
 import { useArticleGeneration } from '@/lib/hooks/use-article-generation'
+import { useTranslation } from '@/lib/hooks/use-translation'
 
 export default function SourceDetailPage() {
   const router = useRouter()
   const params = useParams()
   const sourceId = params?.id ? decodeURIComponent(params.id as string) : ''
   const navigation = useNavigation()
+  const { t } = useTranslation()
   const [insightRefreshKey, setInsightRefreshKey] = useState(0)
 
   // Initialize source chat
@@ -45,7 +47,7 @@ export default function SourceDetailPage() {
           className="mb-4"
         >
           <ArrowLeft className="mr-2 h-4 w-4" />
-          {navigation.getReturnLabel()}
+          {t('common.back')}
         </Button>
       </div>
 
