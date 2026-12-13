@@ -709,7 +709,7 @@ export const trTR = {
     segments: "Segmentler",
     maxTokens: "Maksimum çıktı token sayısı",
     maxTokensPlaceholder: "Varsayılanlar için boş bırakın",
-    maxTokensHelp: "İsteğe bağlı. Her üretim adımının — taslak ve tam transkript — üretebileceği token sayısını sınırlar; konuşma sırası veya sohbet başına bir sınır değildir. Varsayılanı kullanmak için boş bırakın (ikisi için de 8192). Çıktı sınırı 8192'nin altında olan modeller için düşürün; çok düşük bir değer transkripti kesebilir.",
+    maxTokensHelp: "İsteğe bağlı. Her üretim adımının — taslak ve tam transkript — üretebileceği token sayısını sınırlar; konuşma sırası veya sohbet başına bir sınır değildir. OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS kullanmak için boş bırakın (varsayılan ikisi için de 8192). Çıktı sınırı 8192'nin altında olan modeller için düşürün; çok düşük bir değer transkripti kesebilir.",
     defaultBriefingTitle: "Varsayılan brifing",
     created: "{{time}} tarihinde oluşturuldu",
     details: "Ayrıntılar",

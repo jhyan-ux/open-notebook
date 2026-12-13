@@ -48,12 +48,15 @@ def ensure_llm_timeout_default(environ: MutableMapping[str, str] = os.environ) -
 
 ensure_llm_timeout_default()
 
-# TRANSFORMATION OUTPUT LIMIT
-# The transformation graph used to send a fixed 8192. Reasoning models that
-# count thinking tokens against that cap (for example DeepSeek V4 Flash on an
-# OpenAI-compatible endpoint) stop with finish_reason=length before the
-# insight is done. Read on each run so a restarted API or worker picks up
-# OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS without a code change.
+# SHARED LLM OUTPUT LIMIT
+# Every generation path (transformations, article drafts, chat, source chat,
+# Ask, pattern prompts, and a podcast outline or transcript whose episode
+# profile leaves max tokens blank) used to send its own fixed cap, usually
+# 8192. Reasoning models that count thinking tokens against that cap stop
+# with finish_reason=length before the answer is done. Read on each call so
+# a restarted API or worker picks up OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS
+# without a code change. The name is unchanged from when only transformations
+# used it.
 DEFAULT_TRANSFORMATION_MAX_TOKENS = 8192
 _TRANSFORMATION_MAX_TOKENS_ENV = "OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS"
 
@@ -61,7 +64,7 @@ _TRANSFORMATION_MAX_TOKENS_ENV = "OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS"
 def get_transformation_max_tokens(
     environ: MutableMapping[str, str] | None = None,
 ) -> int:
-    """Return the transformation output token cap.
+    """Return the shared LLM output token cap.
 
     Unset keeps the default, with no warning. A blank, non-integer, or
     non-positive ``OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS`` logs a warning

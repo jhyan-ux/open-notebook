@@ -1,7 +1,8 @@
 """OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS and the OpenAI-compatible request."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from typing import cast
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from langchain_core.messages import HumanMessage
@@ -128,3 +129,64 @@ async def test_openai_compatible_request_carries_the_limit():
     assert payload["model"] == "deepseek-v4-1-flash-261017"
     assert payload["max_completion_tokens"] == 16384
     assert "max_tokens" not in payload
+
+
+def test_chat_uses_the_shared_output_cap(monkeypatch):
+    monkeypatch.setenv(_ENV, "16384")
+    model = MagicMock()
+    model.invoke.return_value = MagicMock(content="hello")
+    from open_notebook.graphs.chat import ThreadState, call_model_with_messages
+
+    state = cast(ThreadState, {"messages": []})
+    with patch(
+        "open_notebook.graphs.chat.provision_langchain_model",
+        new=AsyncMock(return_value=model),
+    ) as provision:
+        call_model_with_messages(state, {"configurable": {}})
+    assert provision.await_args is not None
+    assert provision.await_args.kwargs["max_tokens"] == 16384
+
+
+def test_source_chat_uses_the_shared_output_cap(monkeypatch):
+    monkeypatch.setenv(_ENV, "16384")
+    model = MagicMock()
+    model.invoke.return_value = MagicMock(content="hello")
+    from open_notebook.graphs.source_chat import (
+        SourceChatState,
+        call_model_with_source_context,
+    )
+
+    state = cast(SourceChatState, {"source_id": "source:1", "messages": []})
+    with (
+        patch(
+            "open_notebook.graphs.source_chat.build_source_context",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "open_notebook.graphs.source_chat.provision_langchain_model",
+            new=AsyncMock(return_value=model),
+        ) as provision,
+    ):
+        call_model_with_source_context(state, {"configurable": {}})
+    assert provision.await_args is not None
+    assert provision.await_args.kwargs["max_tokens"] == 16384
+
+
+@pytest.mark.asyncio
+async def test_pattern_prompt_uses_the_shared_output_cap(monkeypatch):
+    monkeypatch.setenv(_ENV, "16384")
+    model = MagicMock()
+    model.ainvoke = AsyncMock(return_value=MagicMock(content="pattern"))
+    from open_notebook.graphs.prompt import call_model
+
+    with patch(
+        "open_notebook.graphs.prompt.provision_langchain_model",
+        new=AsyncMock(return_value=model),
+    ) as provision:
+        result = await call_model(
+            {"prompt": "summarize", "parser": None, "input_text": "notes"},
+            {"configurable": {}},
+        )
+    assert result == {"output": "pattern"}
+    assert provision.await_args is not None
+    assert provision.await_args.kwargs["max_tokens"] == 16384

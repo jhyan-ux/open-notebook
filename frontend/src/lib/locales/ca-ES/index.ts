@@ -709,7 +709,7 @@ export const caES = {
     segments: "Segments",
     maxTokens: "Tokens màxims de sortida",
     maxTokensPlaceholder: "Deixa-ho en blanc per als valors per defecte",
-    maxTokensHelp: "Opcional. Limita quants tokens pot produir cada pas de generació — l'esquema i la transcripció completa —, no és un límit per torn ni per conversa. Deixa-ho en blanc per utilitzar el valor predeterminat (8192 per a tots dos). Redueix-lo per a models amb un límit de sortida inferior a 8192; un valor massa baix pot tallar la transcripció.",
+    maxTokensHelp: "Opcional. Limita quants tokens pot produir cada pas de generació — l'esquema i la transcripció completa —, no és un límit per torn ni per conversa. Deixa-ho en blanc per utilitzar OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS (predeterminat 8192 per a tots dos). Redueix-lo per a models amb un límit de sortida inferior a 8192; un valor massa baix pot tallar la transcripció.",
     defaultBriefingTitle: "Presentació per defecte",
     created: "Creat el {{time}}",
     details: "Detalls",

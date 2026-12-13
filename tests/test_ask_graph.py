@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.runnables import RunnableConfig
 
+from open_notebook.config import get_transformation_max_tokens
 from open_notebook.exceptions import ExternalServiceError
 from open_notebook.graphs.ask import (
-    ASK_MAX_TOKENS,
     Search,
     Strategy,
     ThreadState,
@@ -44,19 +44,20 @@ def _strategy_json(terms: list[str]) -> str:
 
 
 class TestAskTokenBudget:
-    def test_budget_matches_other_workflows(self):
-        """Ask uses the same 8192 budget as chat and transformations."""
-        assert ASK_MAX_TOKENS == 8192
+    def test_unset_cap_stays_8192(self, monkeypatch):
+        monkeypatch.delenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", raising=False)
+        assert get_transformation_max_tokens() == 8192
 
     @pytest.mark.asyncio
-    async def test_strategy_stage_uses_shared_budget(self):
+    async def test_strategy_stage_uses_shared_budget(self, monkeypatch):
+        monkeypatch.setenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", "16384")
         state = cast(ThreadState, {"question": "q"})
         with patch(
             "open_notebook.graphs.ask.provision_langchain_model",
             new=AsyncMock(return_value=_model_returning(_strategy_json(["rag"]))),
         ) as provision:
             await call_model_with_messages(state, EMPTY_CONFIG)
-        assert provision.call_args.kwargs["max_tokens"] == ASK_MAX_TOKENS
+        assert provision.call_args.kwargs["max_tokens"] == 16384
 
     @pytest.mark.asyncio
     async def test_answer_stage_uses_shared_budget(self):
@@ -72,7 +73,9 @@ class TestAskTokenBudget:
             ) as provision,
         ):
             await provide_answer(state, EMPTY_CONFIG)  # type: ignore[arg-type]
-        assert provision.call_args.kwargs["max_tokens"] == ASK_MAX_TOKENS
+        assert (
+            provision.call_args.kwargs["max_tokens"] == get_transformation_max_tokens()
+        )
 
     @pytest.mark.asyncio
     async def test_final_stage_uses_shared_budget(self):
@@ -89,7 +92,9 @@ class TestAskTokenBudget:
             new=AsyncMock(return_value=_model_returning("final")),
         ) as provision:
             result = await write_final_answer(state, EMPTY_CONFIG)
-        assert provision.call_args.kwargs["max_tokens"] == ASK_MAX_TOKENS
+        assert (
+            provision.call_args.kwargs["max_tokens"] == get_transformation_max_tokens()
+        )
         assert result == {"final_answer": "final"}
 
 

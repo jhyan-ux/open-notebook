@@ -15,6 +15,7 @@ from open_notebook.podcasts.models import (
     PodcastEpisode,
     SpeakerProfile,
     _resolve_model_config,
+    outline_transcript_max_tokens,
 )
 from open_notebook.utils.model_utils import full_model_dump
 
@@ -84,11 +85,12 @@ def explain_generation_failure(error_msg: str) -> Optional[str]:
     if "Invalid json output" in error_msg or "Expecting value" in error_msg:
         return (
             "The model's response could not be parsed as JSON. Two common "
-            "causes: (1) the response was truncated - podcast-creator requests "
-            "up to 8192 output tokens per outline or transcript step unless the "
-            "episode profile sets max_tokens; if the model stops earlier (a "
-            "lower output limit, or a token-expensive language), set max_tokens "
-            "to its limit or use fewer and shorter segments; (2) a model using "
+            "causes: (1) the response was truncated - each outline or transcript "
+            "step uses OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS (default 8192) "
+            "unless the episode profile sets max_tokens; if the model stops "
+            "earlier (a lower output limit, or a token-expensive language), "
+            "raise that variable or the profile's max_tokens, or use fewer and "
+            "shorter segments; (2) a model using "
             "extended thinking (e.g. "
             "GPT-5) put all of its output inside <think> tags, leaving nothing "
             "to parse - try gpt-4o, gpt-4o-mini or gpt-4-turbo instead."
@@ -307,7 +309,9 @@ async def generate_podcast_command(
                 if ep_dict.get("outline_llm"):
                     prov, model, conf = await _resolve_model_config(
                         str(ep_dict["outline_llm"]),
-                        max_tokens=ep_dict.get("max_tokens"),
+                        max_tokens=outline_transcript_max_tokens(
+                            ep_dict.get("max_tokens")
+                        ),
                     )
                     ep_dict["outline_provider"] = prov
                     ep_dict["outline_model"] = model
@@ -315,7 +319,9 @@ async def generate_podcast_command(
                 if ep_dict.get("transcript_llm"):
                     prov, model, conf = await _resolve_model_config(
                         str(ep_dict["transcript_llm"]),
-                        max_tokens=ep_dict.get("max_tokens"),
+                        max_tokens=outline_transcript_max_tokens(
+                            ep_dict.get("max_tokens")
+                        ),
                     )
                     ep_dict["transcript_provider"] = prov
                     ep_dict["transcript_model"] = model
