@@ -30,6 +30,20 @@ export function notesForDisplay(notes: SyncNote[]): SyncNote[] {
     .map((entry) => entry.note)
 }
 
+/** Split by kind. Each list keeps the order from notesForDisplay. */
+export function groupNotesForDisplay(notes: SyncNote[]): {
+  article: SyncNote[]
+  viewpoint: SyncNote[]
+} {
+  const article: SyncNote[] = []
+  const viewpoint: SyncNote[] = []
+  for (const note of notesForDisplay(notes)) {
+    if (noteKind(note) === 'viewpoint') viewpoint.push(note)
+    else article.push(note)
+  }
+  return { article, viewpoint }
+}
+
 export function formatShanghai(value: string | null | undefined, language: string): string {
   if (!value) return ''
   const date = new Date(value)

@@ -2,7 +2,7 @@
 
 import { AlertTriangle, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
 
-import { formatShanghai, noteKind, notesForDisplay, siteArticleHref } from '@/components/sync/format'
+import { formatShanghai, groupNotesForDisplay, noteKind, siteArticleHref } from '@/components/sync/format'
 import { SyncStatusBadge } from '@/components/sync/SyncStatusBadge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { usePublishNote, useRunSync, useSyncNotebooks, useSyncState } from '@/li
 import { useModalManager } from '@/lib/hooks/use-modal-manager'
 import { useTranslation } from '@/lib/hooks/use-translation'
 import { DEFAULT_SYNC_NOTEBOOKS } from '@/lib/sync-notebooks'
-import type { SyncLastRun, SyncLastRunCounts } from '@/lib/types/brain-sync'
+import type { SyncLastRun, SyncLastRunCounts, SyncNotebooks } from '@/lib/types/brain-sync'
 import { cn } from '@/lib/utils'
 
 const COUNT_FIELDS: Array<{ field: keyof SyncLastRunCounts; label: ForkStringKey }> = [
@@ -35,9 +35,18 @@ const STATUS_LABEL: Record<string, ForkStringKey> = {
   conflict: 'syncStatusConflict',
 }
 
-const KIND_LABEL: Record<'article' | 'viewpoint', ForkStringKey> = {
-  article: 'syncKindArticle',
-  viewpoint: 'syncKindViewpoint',
+const GROUPS: Array<{
+  kind: 'article' | 'viewpoint'
+  label: ForkStringKey
+  empty: ForkStringKey
+}> = [
+  { kind: 'article', label: 'syncKindArticle', empty: 'syncGroupEmptyArticle' },
+  { kind: 'viewpoint', label: 'syncKindViewpoint', empty: 'syncGroupEmptyViewpoint' },
+]
+
+function sourceNotebook(names: SyncNotebooks | undefined, kind: 'article' | 'viewpoint'): string | null {
+  const value = names?.[kind]?.trim() ?? ''
+  return value || null
 }
 
 const AVAILABILITY_COPY: Record<
@@ -71,11 +80,12 @@ export function SyncHome() {
   const run = useRunSync()
   const publish = usePublishNote()
   const names = notebooks.data ?? DEFAULT_SYNC_NOTEBOOKS
+  const sourceNames = notebooks.isSuccess ? notebooks.data : undefined
   const data = state.data
   const unavailable = syncAvailability(state.error)
   const busy = Boolean(data?.running) || run.isPending
   const publishingId = publish.isPending ? publish.variables?.noteId : undefined
-  const notes = notesForDisplay(data?.notes ?? [])
+  const grouped = groupNotesForDisplay(data?.notes ?? [])
   const lastRun = data?.last_run ?? null
   const when = lastRun?.finished_at || lastRun?.started_at
 
@@ -175,82 +185,106 @@ export function SyncHome() {
             </Alert>
           ) : null}
 
-          {notes.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{text('syncEmpty')}</p>
-          ) : (
-            <div className="space-y-3">
-              {notes.map((note) => {
-                const invalid = note.status === 'invalid'
-                const kind = noteKind(note)
-                const href = note.status === 'ok' ? siteArticleHref(note.slug) : null
-                const title = note.title.trim() || text('syncUntitled')
-                const publishing = publishingId === note.note_id
-                return (
-                  <article
-                    key={note.note_id}
-                    data-testid="sync-note"
-                    data-status={note.status}
-                    data-kind={kind}
-                    className={cn(
-                      'space-y-2 rounded-lg border p-4',
-                      invalid ? 'border-warn bg-warn-tint' : 'bg-card',
-                    )}
-                  >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        className="text-left font-medium text-foreground hover:underline"
-                        onClick={() => openModal('note', note.note_id)}
-                      >
-                        {title}
-                      </button>
-                      <span className="text-xs text-muted-foreground">{text(KIND_LABEL[kind])}</span>
-                      <SyncStatusBadge status={note.status} label={statusLabel(note.status, text)} />
-                      {href ? (
-                        <a
-                          href={href}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
-                        >
-                          {text('syncOpenSite')}
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        </a>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="ml-auto shrink-0"
-                        disabled={busy || publish.isPending}
-                        onClick={() => publish.mutate({ noteId: note.note_id, title })}
-                      >
-                        {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                        {publishing ? text('syncPublishing') : text('syncPublish')}
-                      </Button>
-                    </div>
-                    {note.reason ? (
-                      <p
-                        className={cn(
-                          'break-words text-sm',
-                          invalid ? 'font-medium text-warn' : 'text-muted-foreground',
-                        )}
-                      >
-                        {note.reason}
-                      </p>
+          <div className="space-y-6">
+            {GROUPS.map((group) => {
+              const items = grouped[group.kind]
+              const notebook = sourceNotebook(sourceNames, group.kind)
+              return (
+                <section
+                  key={group.kind}
+                  className="space-y-3"
+                  data-testid={`sync-group-${group.kind}`}
+                  data-kind={group.kind}
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-3">
+                    <h2 className="text-sm font-medium text-foreground">
+                      {`${text(group.label)} · ${items.length}`}
+                    </h2>
+                    {notebook ? (
+                      <span className="text-xs text-muted-foreground">{notebook}</span>
                     ) : null}
-                    <p className="text-xs text-muted-foreground">
-                      {text('syncLastSynced')}
-                      {' · '}
-                      {note.last_synced_at
-                        ? `${text('timeZone')} ${formatShanghai(note.last_synced_at, language)}`
-                        : text('syncLastSyncedNever')}
-                    </p>
-                  </article>
-                )
-              })}
-            </div>
-          )}
+                  </div>
+                  {items.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">{text(group.empty)}</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {items.map((note) => {
+                        const invalid = note.status === 'invalid'
+                        const href = note.status === 'ok' ? siteArticleHref(note.slug) : null
+                        const title = note.title.trim() || text('syncUntitled')
+                        const publishing = publishingId === note.note_id
+                        return (
+                          <article
+                            key={note.note_id}
+                            data-testid="sync-note"
+                            data-status={note.status}
+                            data-kind={noteKind(note)}
+                            className={cn(
+                              'space-y-2 rounded-lg border p-4',
+                              invalid ? 'border-warn bg-warn-tint' : 'bg-card',
+                            )}
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                className="text-left font-medium text-foreground hover:underline"
+                                onClick={() => openModal('note', note.note_id)}
+                              >
+                                {title}
+                              </button>
+                              <SyncStatusBadge
+                                status={note.status}
+                                label={statusLabel(note.status, text)}
+                              />
+                              {href ? (
+                                <a
+                                  href={href}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
+                                >
+                                  {text('syncOpenSite')}
+                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                </a>
+                              ) : null}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="ml-auto shrink-0"
+                                disabled={busy || publish.isPending}
+                                onClick={() => publish.mutate({ noteId: note.note_id, title })}
+                              >
+                                {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                                {publishing ? text('syncPublishing') : text('syncPublish')}
+                              </Button>
+                            </div>
+                            {note.reason ? (
+                              <p
+                                className={cn(
+                                  'break-words text-sm',
+                                  invalid ? 'font-medium text-warn' : 'text-muted-foreground',
+                                )}
+                              >
+                                {note.reason}
+                              </p>
+                            ) : null}
+                            <p className="text-xs text-muted-foreground">
+                              {text('syncLastSynced')}
+                              {' · '}
+                              {note.last_synced_at
+                                ? `${text('timeZone')} ${formatShanghai(note.last_synced_at, language)}`
+                                : text('syncLastSyncedNever')}
+                            </p>
+                          </article>
+                        )
+                      })}
+                    </div>
+                  )}
+                </section>
+              )
+            })}
+          </div>
         </>
       ) : null}
 
