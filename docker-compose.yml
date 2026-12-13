@@ -58,6 +58,11 @@ services:
       # (default 5). Set to 1 for sequential processing on single-GPU / local
       # LLM setups to avoid overloading the model with parallel requests.
       # - OPEN_NOTEBOOK_WORKER_MAX_TASKS=1
+
+      # OPTIONAL: transformation output token cap (default 8192). Raise it when
+      # a reasoning model stops with "reached its generation limit". A blank,
+      # non-integer, or non-positive value keeps 8192.
+      # - OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS=8192
     volumes:
       - ./notebook_data:/app/data
     depends_on:

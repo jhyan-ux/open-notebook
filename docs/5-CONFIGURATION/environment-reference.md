@@ -135,6 +135,16 @@ Read by the worker. Restart the worker after changing them.
 
 ---
 
+## Transformations
+
+Read by the API (the Transformations playground) and the worker (insights on a source). Restart both after changing it. With Docker Compose, add it under the `open_notebook` service's `environment:` block.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS` | `8192` | Maximum tokens a transformation may generate. Unset keeps 8192. A blank, non-integer, or non-positive value is ignored, 8192 is used, and a warning is logged. On an OpenAI-compatible endpoint the value is sent as `max_completion_tokens` (not together with `max_tokens`). Some reasoning models count thinking tokens against this limit and stop early; raise it when a transformation fails because it reached its generation limit. Chat, Ask, and podcast limits are separate |
+
+---
+
 ## SSL for AI providers
 
 | Variable | Default | Read by | Description |

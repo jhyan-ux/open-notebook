@@ -5,6 +5,7 @@ from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
 from open_notebook.ai.provision import provision_langchain_model
+from open_notebook.config import get_transformation_max_tokens
 from open_notebook.domain.notebook import Source
 from open_notebook.domain.transformation import DefaultPrompts, Transformation
 from open_notebook.exceptions import (
@@ -64,7 +65,7 @@ async def run_transformation(state: dict, config: RunnableConfig) -> dict:
             str(payload),
             config.get("configurable", {}).get("model_id"),
             "transformation",
-            max_tokens=8192,
+            max_tokens=get_transformation_max_tokens(),
         )
 
         response = await chain.ainvoke(payload)
@@ -77,7 +78,8 @@ async def run_transformation(state: dict, config: RunnableConfig) -> dict:
             if isinstance(reason, str) and reason.lower() in ("length", "max_tokens"):
                 raise IncompleteGenerationError(
                     "The model reached its generation limit before completing the "
-                    "transformation. Try a shorter transformation or a different model."
+                    "transformation. Try a shorter transformation, a different model, "
+                    "or raise OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS."
                 )
 
         # Clean thinking content from the response
