@@ -709,7 +709,7 @@ export const esES = {
     segments: "Segmentos",
     maxTokens: "Tokens máximos de salida",
     maxTokensPlaceholder: "Déjalo en blanco para usar los valores predeterminados",
-    maxTokensHelp: "Opcional. Limita cuántos tokens puede producir cada paso de generación — el esquema y la transcripción completa —, no es un límite por turno ni por conversación. Déjalo en blanco para usar el valor predeterminado (8192 para ambos). Redúcelo para modelos cuyo límite de salida sea inferior a 8192; un valor demasiado bajo puede cortar la transcripción.",
+    maxTokensHelp: "Opcional. Limita cuántos tokens puede producir cada paso de generación — el esquema y la transcripción completa —, no es un límite por turno ni por conversación. Déjalo en blanco para usar OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS (predeterminado 8192 para ambos). Redúcelo para modelos cuyo límite de salida sea inferior a 8192; un valor demasiado bajo puede cortar la transcripción.",
     defaultBriefingTitle: "Briefing predeterminado",
     created: "Creado el {{time}}",
     details: "Detalles",

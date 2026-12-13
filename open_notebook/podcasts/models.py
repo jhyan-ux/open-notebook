@@ -4,8 +4,21 @@ from loguru import logger
 from pydantic import ConfigDict, Field, field_validator
 from surrealdb import RecordID
 
+from open_notebook.config import get_transformation_max_tokens
 from open_notebook.database.repository import ensure_record_id, repo_query
 from open_notebook.domain.base import ObjectModel
+
+
+def outline_transcript_max_tokens(explicit: Optional[int]) -> int:
+    """Output cap for a podcast outline or transcript step.
+
+    An episode profile's ``max_tokens`` is a stored override. When it is
+    unset, the shared ``OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS`` cap is
+    sent so podcast-creator does not fall back to its own 8192.
+    """
+    if explicit is not None:
+        return explicit
+    return get_transformation_max_tokens()
 
 
 async def _resolve_model_config(
@@ -105,7 +118,10 @@ class EpisodeProfile(ObjectModel):
                 f"Episode profile '{self.name}' has no outline model configured. "
                 "Please update the profile to select an outline model."
             )
-        return await _resolve_model_config(self.outline_llm, max_tokens=self.max_tokens)
+        return await _resolve_model_config(
+            self.outline_llm,
+            max_tokens=outline_transcript_max_tokens(self.max_tokens),
+        )
 
     async def resolve_transcript_config(self) -> Tuple[str, str, dict]:
         """Resolve transcript model -> (provider, model_name, config_dict)"""
@@ -115,7 +131,8 @@ class EpisodeProfile(ObjectModel):
                 "Please update the profile to select a transcript model."
             )
         return await _resolve_model_config(
-            self.transcript_llm, max_tokens=self.max_tokens
+            self.transcript_llm,
+            max_tokens=outline_transcript_max_tokens(self.max_tokens),
         )
 
     @classmethod

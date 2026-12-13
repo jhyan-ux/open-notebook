@@ -11,7 +11,10 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 from open_notebook.ai.provision import provision_langchain_model
-from open_notebook.config import LANGGRAPH_CHECKPOINT_FILE
+from open_notebook.config import (
+    LANGGRAPH_CHECKPOINT_FILE,
+    get_transformation_max_tokens,
+)
 from open_notebook.domain.notebook import Notebook
 from open_notebook.exceptions import IncompleteGenerationError, OpenNotebookError
 from open_notebook.utils import clean_thinking_content
@@ -35,6 +38,10 @@ def call_model_with_messages(state: ThreadState, config: RunnableConfig) -> dict
             "model_override"
         )
 
+        # Read once per turn. Both the in-loop and the asyncio.run paths below
+        # send this same cap.
+        output_tokens = get_transformation_max_tokens()
+
         # Handle async model provisioning from sync context
         def run_in_new_loop():
             """Run the async function in a new event loop"""
@@ -43,7 +50,7 @@ def call_model_with_messages(state: ThreadState, config: RunnableConfig) -> dict
                 asyncio.set_event_loop(new_loop)
                 return new_loop.run_until_complete(
                     provision_langchain_model(
-                        str(payload), model_id, "chat", max_tokens=8192
+                        str(payload), model_id, "chat", max_tokens=output_tokens
                     )
                 )
             finally:
@@ -66,7 +73,7 @@ def call_model_with_messages(state: ThreadState, config: RunnableConfig) -> dict
                     str(payload),
                     model_id,
                     "chat",
-                    max_tokens=8192,
+                    max_tokens=output_tokens,
                 )
             )
 

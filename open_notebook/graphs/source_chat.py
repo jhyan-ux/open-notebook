@@ -11,7 +11,10 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 from open_notebook.ai.provision import provision_langchain_model
-from open_notebook.config import LANGGRAPH_CHECKPOINT_FILE
+from open_notebook.config import (
+    LANGGRAPH_CHECKPOINT_FILE,
+    get_transformation_max_tokens,
+)
 from open_notebook.domain.notebook import Source, SourceInsight
 from open_notebook.exceptions import IncompleteGenerationError, OpenNotebookError
 from open_notebook.utils import clean_thinking_content
@@ -148,6 +151,10 @@ def _call_model_with_source_context_inner(
         data=prompt_data
     )
     payload = [SystemMessage(content=system_prompt)] + state.get("messages", [])
+    # Read once per turn. Both the in-loop and the asyncio.run paths below
+    # send this same cap. The 50000 above is the source context budget, not
+    # this output cap.
+    output_tokens = get_transformation_max_tokens()
 
     # Handle async model provisioning from sync context
     def run_in_new_loop():
@@ -161,7 +168,7 @@ def _call_model_with_source_context_inner(
                     config.get("configurable", {}).get("model_id")
                     or state.get("model_override"),
                     "chat",
-                    max_tokens=8192,
+                    max_tokens=output_tokens,
                 )
             )
         finally:
@@ -185,7 +192,7 @@ def _call_model_with_source_context_inner(
                 config.get("configurable", {}).get("model_id")
                 or state.get("model_override"),
                 "chat",
-                max_tokens=8192,
+                max_tokens=output_tokens,
             )
         )
 

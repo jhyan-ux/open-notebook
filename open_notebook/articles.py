@@ -33,6 +33,7 @@ from loguru import logger
 from surreal_commands import submit_command
 
 from open_notebook.ai.provision import provision_langchain_model
+from open_notebook.config import get_transformation_max_tokens
 from open_notebook.database.repository import ensure_record_id, repo_query
 from open_notebook.domain.notebook import Source
 from open_notebook.domain.transformation import DefaultPrompts, Transformation
@@ -680,7 +681,7 @@ async def generate_source_article(
             system_prompt + human,
             rules.model_id,
             "transformation",
-            max_tokens=8192,
+            max_tokens=get_transformation_max_tokens(),
         )
         response = await _complete_article(
             model,

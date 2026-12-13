@@ -709,7 +709,7 @@ export const zhCN = {
     segments: "分段数量",
     maxTokens: "最大输出 token 数",
     maxTokensPlaceholder: "留空以使用默认值",
-    maxTokensHelp: "可选。限制每个生成步骤（大纲和完整文稿）可生成的 token 数，而非每轮或整段对话的上限。留空则使用默认值（两者均为 8192）。对于输出上限低于 8192 的模型，请调低该值；数值过低可能会导致文稿被截断。",
+    maxTokensHelp: "可选。限制每个生成步骤（大纲和完整文稿）可生成的 token 数，而非每轮或整段对话的上限。留空则使用 OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS（默认两者均为 8192）。对于输出上限低于 8192 的模型，请调低该值；数值过低可能会导致文稿被截断。",
     defaultBriefingTitle: "默认简报",
     created: "创建于 {{time}}",
     details: "详情",

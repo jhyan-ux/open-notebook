@@ -135,13 +135,13 @@ Read by the worker. Restart the worker after changing them.
 
 ---
 
-## Transformations
+## Model output
 
-Read by the API (the Transformations playground) and the worker (insights on a source). Restart both after changing it. With Docker Compose, add it under the `open_notebook` service's `environment:` block.
+Read by the API and the worker. Restart both after changing it. With Docker Compose, add it under the `open_notebook` service's `environment:` block.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS` | `8192` | Maximum tokens a transformation may generate. Unset keeps 8192. A blank, non-integer, or non-positive value is ignored, 8192 is used, and a warning is logged. On an OpenAI-compatible endpoint the value is sent as `max_completion_tokens` (not together with `max_tokens`). Some reasoning models count thinking tokens against this limit and stop early; raise it when a transformation fails because it reached its generation limit. Chat, Ask, and podcast limits are separate |
+| `OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS` | `8192` | Maximum tokens one model generation may produce. Used by transformations, article drafts, chat, source chat, Ask (strategy, each search answer, and the final answer), pattern prompts, and a podcast outline or transcript step whose episode profile leaves max tokens blank. Unset keeps 8192. A blank, non-integer, or non-positive value is ignored, 8192 is used, and a warning is logged. On an OpenAI-compatible endpoint the value is sent as `max_completion_tokens` (not together with `max_tokens`). Some reasoning models count thinking tokens against this limit and stop early. An episode profile that sets its own max tokens uses that number for its outline and transcript instead |
 
 ---
 

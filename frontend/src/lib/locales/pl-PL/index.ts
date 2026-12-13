@@ -709,7 +709,7 @@ export const plPL = {
     segments: "Segmenty",
     maxTokens: "Maksymalna liczba tokenów wyjściowych",
     maxTokensPlaceholder: "Pozostaw puste, aby użyć wartości domyślnych",
-    maxTokensHelp: "Opcjonalne. Określa, ile tokenów może wygenerować każdy etap — konspekt i pełna transkrypcja — a nie pojedyncza wypowiedź czy rozmowa. Pozostaw puste, aby użyć wartości domyślnej (8192 dla obu). Zmniejsz ją dla modeli, których limit wyjścia jest niższy niż 8192; zbyt niska wartość może uciąć transkrypcję.",
+    maxTokensHelp: "Opcjonalne. Określa, ile tokenów może wygenerować każdy etap — konspekt i pełna transkrypcja — a nie pojedyncza wypowiedź czy rozmowa. Pozostaw puste, aby użyć OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS (domyślnie 8192 dla obu). Zmniejsz ją dla modeli, których limit wyjścia jest niższy niż 8192; zbyt niska wartość może uciąć transkrypcję.",
     defaultBriefingTitle: "Domyślny briefing",
     created: "Utworzono {{time}}",
     details: "Szczegóły",

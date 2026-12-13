@@ -34,6 +34,7 @@ from open_notebook.articles import (
     persist_article_insight,
     resolve_article_transformation,
 )
+from open_notebook.config import get_transformation_max_tokens
 from open_notebook.domain.notebook import Note, Source, SourceInsight
 from open_notebook.exceptions import (
     ConfigurationError,
@@ -217,9 +218,20 @@ async def test_generate_saves_the_model_text_unchanged(article_call):
     article_call.provision.assert_awaited_once()
     assert article_call.provision.await_args.args[1] == "model:article"
     assert article_call.provision.await_args.args[2] == "transformation"
-    assert article_call.provision.await_args.kwargs.get("max_tokens") == 8192
+    assert (
+        article_call.provision.await_args.kwargs.get("max_tokens")
+        == get_transformation_max_tokens()
+        == 8192
+    )
     assert "structured" not in article_call.provision.await_args.kwargs
     assert len(article_call.chain.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_article_uses_the_shared_output_cap(article_call, monkeypatch):
+    monkeypatch.setenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", "16384")
+    await generate_source_article(article_call.source, transformation=_transformation())
+    assert article_call.provision.await_args.kwargs.get("max_tokens") == 16384
 
 
 @pytest.mark.asyncio

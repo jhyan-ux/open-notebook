@@ -14,7 +14,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from commands.podcast_commands import build_episode_output_dir
-from open_notebook.podcasts.models import EpisodeProfile, _resolve_model_config
+from open_notebook.podcasts.models import (
+    EpisodeProfile,
+    SpeakerProfile,
+    _resolve_model_config,
+    outline_transcript_max_tokens,
+)
 
 
 class TestBuildEpisodeOutputDir:
@@ -154,3 +159,96 @@ class TestEpisodeProfileMaxTokens:
         )
 
         assert profile.max_tokens is None
+
+
+def _language_model():
+    return SimpleNamespace(
+        provider="openai",
+        name="gpt-test",
+        credential=None,
+    )
+
+
+class TestPodcastUsesSharedOutputCap:
+    """A blank episode profile must not fall through to podcast-creator's 8192."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "resolver", ["resolve_outline_config", "resolve_transcript_config"]
+    )
+    async def test_blank_profile_uses_the_env_cap(self, monkeypatch, resolver):
+        monkeypatch.setenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", "16384")
+        profile = EpisodeProfile(
+            name="Default",
+            default_briefing="brief",
+            outline_llm="model:test",
+            transcript_llm="model:test",
+        )
+        with (
+            patch(
+                "open_notebook.ai.models.Model.get",
+                new=AsyncMock(return_value=_language_model()),
+            ),
+            patch(
+                "open_notebook.ai.key_provider.provision_provider_keys",
+                new=AsyncMock(return_value=True),
+            ),
+        ):
+            _, _, config = await getattr(profile, resolver)()
+        assert config["max_tokens"] == 16384
+
+    @pytest.mark.asyncio
+    async def test_profile_max_tokens_overrides_the_env_cap(self, monkeypatch):
+        monkeypatch.setenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", "16384")
+        profile = EpisodeProfile(
+            name="Long",
+            default_briefing="brief",
+            outline_llm="model:test",
+            max_tokens=4000,
+        )
+        with (
+            patch(
+                "open_notebook.ai.models.Model.get",
+                new=AsyncMock(return_value=_language_model()),
+            ),
+            patch(
+                "open_notebook.ai.key_provider.provision_provider_keys",
+                new=AsyncMock(return_value=True),
+            ),
+        ):
+            _, _, config = await profile.resolve_outline_config()
+        assert config["max_tokens"] == 4000
+
+    @pytest.mark.asyncio
+    async def test_tts_does_not_send_an_output_cap(self, monkeypatch):
+        monkeypatch.setenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", "16384")
+        profile = SpeakerProfile(
+            name="Voices",
+            voice_model="model:tts",
+            speakers=[
+                {
+                    "name": "Host",
+                    "voice_id": "alloy",
+                    "backstory": "host",
+                    "personality": "calm",
+                }
+            ],
+        )
+        with (
+            patch(
+                "open_notebook.ai.models.Model.get",
+                new=AsyncMock(return_value=_language_model()),
+            ),
+            patch(
+                "open_notebook.ai.key_provider.provision_provider_keys",
+                new=AsyncMock(return_value=True),
+            ),
+        ):
+            _, _, config = await profile.resolve_tts_config()
+        assert "max_tokens" not in config
+
+
+def test_blank_profile_value_reads_the_shared_cap(monkeypatch):
+    monkeypatch.setenv("OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS", "16384")
+    assert outline_transcript_max_tokens(None) == 16384
+    assert outline_transcript_max_tokens(4000) == 4000
