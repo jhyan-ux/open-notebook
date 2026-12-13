@@ -1,6 +1,8 @@
 import os
 from typing import MutableMapping
 
+from loguru import logger
+
 # ROOT DATA FOLDER
 DATA_FOLDER = "./data"
 
@@ -45,3 +47,45 @@ def ensure_llm_timeout_default(environ: MutableMapping[str, str] = os.environ) -
 
 
 ensure_llm_timeout_default()
+
+# TRANSFORMATION OUTPUT LIMIT
+# The transformation graph used to send a fixed 8192. Reasoning models that
+# count thinking tokens against that cap (for example DeepSeek V4 Flash on an
+# OpenAI-compatible endpoint) stop with finish_reason=length before the
+# insight is done. Read on each run so a restarted API or worker picks up
+# OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS without a code change.
+DEFAULT_TRANSFORMATION_MAX_TOKENS = 8192
+_TRANSFORMATION_MAX_TOKENS_ENV = "OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS"
+
+
+def get_transformation_max_tokens(
+    environ: MutableMapping[str, str] | None = None,
+) -> int:
+    """Return the transformation output token cap.
+
+    Unset keeps the default, with no warning. A blank, non-integer, or
+    non-positive ``OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS`` logs a warning
+    and falls back to the default. A zero or negative cap would reject every
+    completed answer, so it is not applied.
+    """
+    env = os.environ if environ is None else environ
+    if _TRANSFORMATION_MAX_TOKENS_ENV not in env:
+        return DEFAULT_TRANSFORMATION_MAX_TOKENS
+    raw = str(env.get(_TRANSFORMATION_MAX_TOKENS_ENV, "")).strip()
+    if not raw:
+        logger.warning(
+            f"{_TRANSFORMATION_MAX_TOKENS_ENV} is empty; "
+            f"using the default of {DEFAULT_TRANSFORMATION_MAX_TOKENS}"
+        )
+        return DEFAULT_TRANSFORMATION_MAX_TOKENS
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        logger.warning(
+            f"{_TRANSFORMATION_MAX_TOKENS_ENV}={raw!r} is not a positive integer; "
+            f"using the default of {DEFAULT_TRANSFORMATION_MAX_TOKENS}"
+        )
+        return DEFAULT_TRANSFORMATION_MAX_TOKENS
+    return value

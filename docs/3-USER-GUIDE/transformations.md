@@ -73,7 +73,7 @@ The **Default Transformation Prompt** box at the top of the Transformations tab 
 | Message | Cause |
 |---------|-------|
 | *This source has no text content to transform* / *Source has no text content* | Extraction produced no text (for example a failed link). Fix the source first |
-| *The model reached its generation limit before completing the transformation...* | The output was cut off. Use a shorter prompt or a model with a larger output limit |
+| *The model reached its generation limit before completing the transformation...* | The output was cut off. Use a shorter prompt, a model with a larger output limit, or raise `OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS` (default 8192) and restart the API and the worker. See [Environment Reference](../5-CONFIGURATION/environment-reference.md#transformations) |
 | *The model returned no usable text for the transformation...* | The model returned nothing, or only thinking content. Try another model |
 
 When you run a transformation from the Insights tab and it fails, an error toast shows the reason and no insight is saved. If a transformation selected in the Add Source wizard fails, the source's processing job fails with it and the source shows **Failed** (see [When a Source Fails](adding-sources.md#when-a-source-fails)). Provider and model problems are covered in [Troubleshooting](../6-TROUBLESHOOTING/index.md).

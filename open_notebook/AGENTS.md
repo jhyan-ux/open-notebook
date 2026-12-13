@@ -74,6 +74,7 @@ Normative rules for working on the Python backend. Architecture and design ratio
 | `OPEN_NOTEBOOK_ENCRYPTION_KEY` (or `_FILE`) | Required for credential storage; any string, no default |
 | `OPEN_NOTEBOOK_CHUNK_SIZE` / `_CHUNK_OVERLAP` | Token-based (default 400 / 15%); restart required |
 | `OPEN_NOTEBOOK_MAX_UPLOAD_SIZE_MB` | Upload cap (default 100) |
+| `OPEN_NOTEBOOK_TRANSFORMATION_MAX_TOKENS` | Transformation output cap (default 8192); blank, invalid, or non-positive falls back with a warning |
 | `CORS_ORIGINS` | Restrict before production |
 
 ## Deep dives
