@@ -244,7 +244,54 @@ def test_diarized_formatter_skips_blank_utterances():
             {"text": "有人说话", "speaker_id": "3"},
         ]
     )
-    assert text == "说话人3: 有人说话"
+    assert text == "有人说话"
+
+
+def test_single_speaker_is_plain_text_without_labels():
+    chinese = format_diarized_transcript(
+        [
+            {"text": "今天天气", "additions": {"speaker": "1"}},
+            {"text": "很好。", "additions": {"speaker": "1"}},
+            {"text": "我们出发吧。", "speaker": "1"},
+        ]
+    )
+    assert chinese == "今天天气很好。我们出发吧。"
+    assert "说话人" not in chinese
+
+    english = format_diarized_transcript(
+        [
+            {"text": "Hello", "speaker": "1"},
+            {"text": "there.", "speaker": "1"},
+        ]
+    )
+    assert english == "Hello there."
+
+
+def test_no_speaker_field_is_plain_text():
+    text = format_diarized_transcript(
+        [
+            {"text": "第一句"},
+            {"text": "第二句。", "additions": {}},
+            {"text": "第三句", "speaker": None, "speaker_id": None},
+        ]
+    )
+    assert text == "第一句第二句。第三句"
+    assert "说话人" not in text
+
+
+def test_two_speakers_merge_consecutive_same_speaker_utterances():
+    text = format_diarized_transcript(
+        [
+            {"text": "你好", "additions": {"speaker": "1"}},
+            {"text": "   ", "additions": {"speaker": "1"}},
+            {"text": "世界", "additions": {"speaker": "1"}},
+            {"text": "Hi", "speaker_id": "2"},
+            {"text": "there", "speaker": "2"},
+            {"text": "还有", "additions": {"speaker": "1"}},
+            {"text": "一句", "additions": {"speaker": "1"}},
+        ]
+    )
+    assert text == "说话人1: 你好世界\n说话人2: Hi there\n说话人1: 还有一句"
 
 
 @pytest.mark.asyncio

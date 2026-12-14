@@ -15,6 +15,7 @@ config or the environment and are never logged.
 import asyncio
 import base64
 import os
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO, Dict, List, Optional, Union
@@ -58,22 +59,52 @@ def register_volcengine_speech_to_text() -> None:
 
 
 def format_diarized_transcript(utterances: List[Any]) -> str:
-    """Turn utterances into ``说话人{id}: {text}`` lines. Empty when none qualify."""
+    """Format utterances from a diarized recognition result.
+
+    One distinct speaker, or no speaker info, is plain text: utterance texts
+    are concatenated, with no extra space between CJK characters. Two or more
+    speakers stay one ``说话人{id}: {text}`` line per turn, merging consecutive
+    utterances from the same speaker. Empty when nothing qualifies.
+    """
+    pieces = _utterance_pieces(utterances)
+    if not pieces:
+        return ""
+    speakers = {speaker for speaker, _text in pieces if speaker is not None}
+    if len(speakers) < 2:
+        return _join_utterance_texts([text for _speaker, text in pieces])
+
     lines: List[str] = []
+    turn_speaker: Optional[str] = None
+    turn_texts: List[str] = []
+    for speaker, text in pieces:
+        label = speaker if speaker is not None else "?"
+        if label == turn_speaker:
+            turn_texts.append(text)
+            continue
+        if turn_speaker is not None:
+            lines.append(f"说话人{turn_speaker}: {_join_utterance_texts(turn_texts)}")
+        turn_speaker = label
+        turn_texts = [text]
+    if turn_speaker is not None:
+        lines.append(f"说话人{turn_speaker}: {_join_utterance_texts(turn_texts)}")
+    return "\n".join(lines)
+
+
+def _utterance_pieces(utterances: List[Any]) -> List[tuple[Optional[str], str]]:
+    pieces: List[tuple[Optional[str], str]] = []
     for utterance in utterances:
         if not isinstance(utterance, dict):
             continue
         text = str(utterance.get("text") or "").strip()
         if not text:
             continue
-        speaker = _speaker_label(utterance)
-        lines.append(f"说话人{speaker}: {text}")
-    return "\n".join(lines)
+        pieces.append((_speaker_id(utterance), text))
+    return pieces
 
 
-def _speaker_label(utterance: Dict[str, Any]) -> str:
+def _speaker_id(utterance: Dict[str, Any]) -> Optional[str]:
     additions = utterance.get("additions")
-    candidates = []
+    candidates: List[Any] = []
     if isinstance(additions, dict):
         candidates.extend([additions.get("speaker"), additions.get("speaker_id")])
     candidates.extend([utterance.get("speaker"), utterance.get("speaker_id")])
@@ -83,7 +114,33 @@ def _speaker_label(utterance: Dict[str, Any]) -> str:
         label = str(candidate).strip()
         if label:
             return label
-    return "?"
+    return None
+
+
+def _is_cjk(char: str) -> bool:
+    return unicodedata.east_asian_width(char) in {"W", "F"}
+
+
+def _join_utterance_texts(parts: List[str]) -> str:
+    """Concatenate utterance texts, without a space between CJK characters."""
+    if not parts:
+        return ""
+    merged = parts[0]
+    for part in parts[1:]:
+        if _needs_space(merged, part):
+            merged += " "
+        merged += part
+    return merged
+
+
+def _needs_space(left: str, right: str) -> bool:
+    if not left or not right:
+        return False
+    prev, nxt = left[-1], right[0]
+    if prev.isspace() or nxt.isspace():
+        return False
+    # No space between CJK characters; Latin words still get one.
+    return not (_is_cjk(prev) and _is_cjk(nxt))
 
 
 def _env(name: str) -> str:
