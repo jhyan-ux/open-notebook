@@ -27,7 +27,7 @@ export function NoteSyncBadge({ note, label }: { note: SyncNote | undefined; lab
           {badge}
         </span>
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs break-words text-left">{reason}</TooltipContent>
+      <TooltipContent className="max-w-xs break-words text-start">{reason}</TooltipContent>
     </Tooltip>
   )
 }
