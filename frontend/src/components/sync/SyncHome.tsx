@@ -215,7 +215,7 @@ export function SyncHome() {
                             <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                className="text-left font-medium text-foreground hover:underline"
+                                className="text-start font-medium text-foreground hover:underline"
                                 onClick={() => openModal('note', note.note_id)}
                               >
                                 {title}
@@ -239,7 +239,7 @@ export function SyncHome() {
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="ml-auto shrink-0"
+                                className="ms-auto shrink-0"
                                 disabled={busy || publish.isPending}
                                 onClick={() => publish.mutate({ noteId: note.note_id, title })}
                               >

@@ -287,7 +287,7 @@ export function VoiceHome() {
                       />
                       <button
                         type="button"
-                        className="min-w-0 flex-1 space-y-1 text-left"
+                        className="min-w-0 flex-1 space-y-1 text-start"
                         onClick={() => setSelectedId(item.id)}
                       >
                         <span className="flex flex-wrap items-center gap-2">

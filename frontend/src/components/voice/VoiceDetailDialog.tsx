@@ -100,7 +100,7 @@ export function VoiceDetailDialog({
         ) : !item ? (
           <p className="text-sm text-muted-foreground">{text('genericErrorTitle')}</p>
         ) : (
-          <div className="space-y-4 overflow-y-auto pr-1">
+          <div className="space-y-4 overflow-y-auto pe-1">
             <div className="flex flex-wrap items-center gap-2">
               <VoiceStatusBadge status={item.status} label={statusLabel[item.status] ?? item.status} />
               {item.pushState ? (

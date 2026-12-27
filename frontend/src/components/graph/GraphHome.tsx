@@ -224,7 +224,7 @@ export function GraphHome() {
                       setSelectedEdgeKey(edgeKey(edge))
                     }}
                   />
-                  <p className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-muted-foreground">
+                  <p className="pointer-events-none absolute bottom-2 start-3 text-[11px] text-muted-foreground">
                     {text('graphZoomHint')}
                   </p>
                 </>

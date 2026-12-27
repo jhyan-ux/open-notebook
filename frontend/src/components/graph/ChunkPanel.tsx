@@ -34,7 +34,7 @@ export function ChunkPanel({ node, neighbors, text, onOpenParent }: ChunkPanelPr
       <div className="space-y-1">
         <button
           type="button"
-          className="text-left text-sm font-medium text-primary hover:underline"
+          className="text-start text-sm font-medium text-primary hover:underline"
           data-testid="graph-chunk-parent"
           onClick={onOpenParent}
         >
